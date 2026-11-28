@@ -16,6 +16,7 @@
 // SIGKILLed) — the leader's `close` on its own does not end ownership.
 
 import { spawnSync as realSpawnSync } from "child_process";
+import { readFileSync, readdirSync } from "fs";
 
 // Minimal ChildProcess surface used by killChildTree — kept narrow so tests
 // can pass a fake without fabricating an entire ChildProcess instance.
@@ -118,6 +119,67 @@ function groupAlive(pgid: number, killFn: KillFn): boolean {
   } catch (err) {
     return errCode(err) !== "ESRCH";
   }
+}
+
+/**
+ * True while any member of the Unix process group `pgid` is still running
+ * (has not yet been reaped into a zombie). `groupAlive` reports a zombie as
+ * present (signal 0 succeeds), so on Linux we fall back to /proc to treat
+ * zombie members as dead; on other Unix platforms we can only wait for the
+ * group to become empty (ESRCH), which `groupAlive` already reports.
+ */
+function groupHasRunningMembers(pgid: number, killFn: KillFn): boolean {
+  if (!groupAlive(pgid, killFn)) return false;
+  if (process.platform === "linux") return linuxGroupHasRunningMembers(pgid);
+  return true;
+}
+
+function linuxGroupHasRunningMembers(pgid: number): boolean {
+  let entries: string[];
+  try {
+    entries = readdirSync("/proc");
+  } catch {
+    return true; // cannot enumerate → assume a member may still be running
+  }
+  for (const name of entries) {
+    if (!/^\d+$/.test(name)) continue;
+    const pid = Number(name);
+    if (pid === process.pid) continue;
+    let stat: string;
+    try {
+      stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code === "ENOENT" || code === "ESRCH") continue; // raced to exit
+      return true; // EACCES/EPERM/other → cannot inspect → assume running
+    }
+    const parsed = parseProcStat(pid, stat);
+    if (parsed === null) return true; // malformed → fail closed (assume running)
+    if (parsed.pgrp !== pgid) continue;
+    if (parsed.state !== "Z" && parsed.state !== "X") return true;
+  }
+  return false;
+}
+
+/**
+ * Parse the fields of /proc/<pid>/stat that follow the (comm) field: state,
+ * ppid, pgrp. `comm` may contain spaces and parentheses, so the record is
+ * split at its LAST ')' rather than on whitespace.
+ */
+function parseProcStat(pid: number, stat: string): { state: string; pgrp: number } | null {
+  const end = stat.lastIndexOf(")");
+  if (end < 0) return null;
+  const fields = stat.slice(end + 2).trim().split(/\s+/);
+  if (
+    !stat.startsWith(`${pid} (`) ||
+    stat[end + 1] !== " " ||
+    !/^[A-Za-z]$/.test(fields[0] ?? "") ||
+    !fields.slice(1, 3).every((f) => /^\d+$/.test(f) && Number.isSafeInteger(Number(f))) ||
+    fields.length < 3
+  ) {
+    return null;
+  }
+  return { state: fields[0]!, pgrp: Number(fields[2]) };
 }
 
 function unrefTimer(id: unknown): void {
@@ -278,11 +340,21 @@ export function settleOwnedUnixProcessGroup(
 export async function waitForOwnedUnixProcessGroup(
   child: KillableChild,
 ): Promise<void> {
+  if (process.platform === "win32") return;
+  // For every owned group the leader pid IS the pgid (markOwnedUnixProcessGroup
+  // records child.pid). The SIGKILL escalation drops the entry the moment the
+  // signal is sent, which is not the same as every member having died, so
+  // remember the pgid up front and confirm no running member remains even
+  // after the entry is gone. That is what makes the timeout/STOP guarantee
+  // ("runEngineer does not resolve until the group is dead") hold on Linux.
+  const pgid =
+    typeof child.pid === "number" && child.pid > 0 ? child.pid : undefined;
   while (true) {
     const entry = ownedGroups.get(child);
-    if (!entry) return;
-    if (!groupAlive(entry.pgid, defaultKillFn)) {
-      forgetOwnedGroup(entry);
+    const probePgid = entry?.pgid ?? pgid;
+    if (probePgid === undefined) return;
+    if (!groupHasRunningMembers(probePgid, defaultKillFn)) {
+      if (entry) forgetOwnedGroup(entry);
       return;
     }
     await new Promise<void>((resolve) => setTimeout(resolve, 25));

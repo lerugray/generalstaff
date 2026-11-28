@@ -7,6 +7,10 @@ The format is loosely based on [Keep a Changelog](https://keepachangelog.com/en/
 in practice, entries prioritize
 *why-it-shipped* over taxonomical neatness.
 
+## v0.19.1 — 2026-11-28
+
+- Timeouts and STOP now wait until every process the engineer started is actually dead before reporting the cycle finished. Before, the wait ended the moment the kill signal was sent, so on a busy Linux machine a process that ignored the polite stop could still be alive for a split second after the cycle reported it gone (seen once in CI on Ubuntu, reproduced 4 times in 30 under load). On Linux the wait now reads /proc and treats a finished-but-unreaped process as dead; other platforms keep waiting for the group to empty.
+
 ## v0.19.0 — 2026-11-28
 
 - The opt-in [orders tracker](docs/ORDERS-TRACKER.md) compares the owner's orders with the log and surfaces breaches and stalls, including when the judge is unavailable.
