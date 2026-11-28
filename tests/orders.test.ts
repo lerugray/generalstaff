@@ -5,7 +5,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { parseOrdersConfig, type OrdersConfig } from "../src/orders/config";
 import { loadOrderJudge, type OrderJudge } from "../src/orders/judge";
-import { parseOrdersLog, relevantEvidence } from "../src/orders/log";
+import { candidateWords, parseOrdersLog, relevantEvidence } from "../src/orders/log";
 import {
   HOUR, alertOnChanges, applyOrderClock, buildOrdersBrief, buildOrdersReport, emptyOrdersState,
   judgeOrders, overrideOrder, scanOrders,
@@ -111,6 +111,24 @@ describe("orders log and scan", () => {
     const entries = parseOrdersLog([candidate, evidence.replace("10:00", "08:00"), evidence].join("\n\n"));
     const shown = relevantEvidence(entries, setup(entries).orders[0]);
     expect([...shown.byLine.keys()]).toEqual([entries[2].line]);
+  });
+
+  test("never returns the order's own re-posted header as later evidence", () => {
+    const entries = parseOrdersLog([candidate, evidence, candidate].join("\n\n"));
+    const state = setup(entries);
+    expect(state.orders).toHaveLength(1);
+    const shown = relevantEvidence(entries, state.orders[0]);
+    expect([...shown.byLine.keys()]).toEqual([entries[1].line]);
+  });
+
+  test("matches an owner tag only as a whole word when it starts or ends with a letter or digit", () => {
+    const header = (text: string) => `## 2026-11-28 09:00 UTC worker — ${text}\nKeep all invoice fields.`;
+    const [other, same, bracketed] = parseOrdersLog([
+      header("@anna asks about export"), header("@ann asks about export"), header("[approval]Export"),
+    ].join("\n\n"));
+    expect(candidateWords(other, "the owner", "@ann")).toBeUndefined();
+    expect(candidateWords(same, "the owner", "@Ann")).toBe("Keep all invoice fields.");
+    expect(candidateWords(bracketed, "the owner", "[approval]")).toBe("Keep all invoice fields.");
   });
 
   test("reads named time zones and skips invalid calendar dates", () => {
@@ -279,6 +297,17 @@ describe("orders judging and clocks", () => {
   });
 });
 
+describe("orders config", () => {
+  test("rejects log, state and report paths that differ only by letter case", () => {
+    const base = { log_path: "inbox.md", state_path: "orders.json" };
+    expect(parseOrdersConfig(base, "/root")).toBeDefined();
+    expect(() => parseOrdersConfig({ ...base, log_path: "ORDERS-STATUS.md" }, "/root")).toThrow("different paths");
+    expect(() => parseOrdersConfig({ ...base, log_path: "orders-status.md" }, "/root")).toThrow("different paths");
+    expect(() => parseOrdersConfig({ ...base, state_path: "./Orders-Status.md" }, "/root")).toThrow("different paths");
+    expect(() => parseOrdersConfig({ log_path: "Orders.json", state_path: "orders.JSON" }, "/root")).toThrow("different paths");
+  });
+});
+
 describe("orders command and provider", () => {
   let root: string;
   beforeEach(() => { root = mkdtempSync(join(tmpdir(), "gs-orders-")); });
@@ -325,6 +354,39 @@ describe("orders command and provider", () => {
     expect(cli("cycle").code).toBe(0);
     expect(readFileSync(logPath, "utf8")).toContain("No orders need attention.");
   }, 30_000);
+
+  test("a cycle that loses its lock after judging writes no report and appends no alert", () => {
+    const state = setup();
+    state.orders[0].status = "BREACH";
+    // The guard stands in for a long pause: it deletes the lock directory, as a takeover would.
+    writeFileSync(join(root, "drop-lock.mjs"),
+      'import { rmSync } from "fs"; rmSync("orders.json.lock", { recursive: true, force: true }); process.exit(7);\n');
+    const guard = JSON.stringify(`"${process.execPath}" drop-lock.mjs`);
+    writeFileSync(join(root, "projects.yaml"),
+      `orders:\n  log_path: inbox.md\n  state_path: orders.json\n  guard_command: ${guard}\n`);
+    const logPath = join(root, "inbox.md");
+    writeFileSync(logPath, candidate);
+    writeFileSync(join(root, "orders.json"), JSON.stringify(state));
+    expect(cli("cycle")).toMatchObject({ code: 1, stderr: expect.stringContaining("Orders state lock was lost") });
+    expect(readFileSync(logPath, "utf8")).toBe(candidate);
+    expect(existsSync(join(root, "ORDERS-STATUS.md"))).toBe(false);
+  }, 30_000);
+
+  test("alerts again when an order already alerted as STALLED becomes a BREACH", async () => {
+    const path = join(root, "inbox.md");
+    writeFileSync(path, candidate);
+    const state = setup();
+    state.orders[0].status = "STALLED";
+    expect(await alertOnChanges(state, { ...config, log_path: path }, NOW)).toBe(true);
+    expect(await alertOnChanges(state, { ...config, log_path: path }, NOW + HOUR)).toBe(false);
+    state.orders[0].status = "BREACH";
+    expect(await alertOnChanges(state, { ...config, log_path: path }, NOW + 2 * HOUR)).toBe(true);
+    expect(state.alertSequence).toBe(2);
+    const text = readFileSync(path, "utf8");
+    expect(text).toContain(`- STALLED ${state.orders[0].id}`);
+    expect(text).toContain(`- BREACH ${state.orders[0].id}`);
+    expect(await alertOnChanges(state, { ...config, log_path: path }, NOW + 3 * HOUR)).toBe(false);
+  });
 
   test("recovers an alert appended before the state snapshot could be saved", async () => {
     const path = join(root, "inbox.md");

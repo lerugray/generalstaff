@@ -291,7 +291,8 @@ export function overrideOrder(state: OrdersState, id: string, now: number, close
 
 export async function alertOnChanges(state: OrdersState, config: OrdersConfig, now: number): Promise<boolean> {
   const attention = state.orders.filter((order) => order.status === "BREACH" || order.status === "STALLED");
-  const keys = attention.map((order) => order.id).sort();
+  // The status is part of the key: an order that goes from STALLED to BREACH is a change the owner must see.
+  const keys = attention.map((order) => `${order.status} ${order.id}`).sort();
   if (JSON.stringify(keys) === JSON.stringify(state.alerted)) return false;
   const sequence = state.alertSequence + 1;
   const digest = createHash("sha256").update(keys.join(",")).digest("hex").slice(0, 12);

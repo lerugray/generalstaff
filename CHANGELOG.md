@@ -11,6 +11,8 @@ in practice, entries prioritize
 
 - The opt-in [orders tracker](docs/ORDERS-TRACKER.md) compares the owner's orders with the log and surfaces breaches and stalls, including when the judge is unavailable.
 - Opt-in [door rules](docs/DOOR-RULES.md) refuse dispatch when a task requires a different model or worker and log each check.
+- Review fixes in the orders tracker: `report` and `cycle` check the state lock again before they write `ORDERS-STATUS.md` or append an alert, so a run that lost the lock leaves nothing behind. An order that moves from STALLED to BREACH now produces a new alert. A header posted a second time is no longer offered to its own order as later evidence. An owner tag that starts or ends with a letter or digit matches whole words only, so `@ann` no longer matches `@anna`. The log, state and report paths are compared without letter case, so `orders-status.md` cannot be set as the log on macOS or Windows, where it would overwrite the report.
+- Review fix in door rules: `*` in a model or worker pattern is matched without a regular expression. A pattern with many stars could stall the dispatch check for minutes on a long model name. Matching is otherwise unchanged, and `*` still does not match a line break.
 
 ## v0.18.1 — 2026-11-07
 

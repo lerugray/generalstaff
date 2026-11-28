@@ -18,7 +18,7 @@ Use the existing invoice screen and keep the current export fields.
 Commit abc1234 adds export to the invoice screen. The live check verified all existing fields.
 ```
 
-A header with the owner tag, `RULING`, or `OWNER-ASK` is a candidate. So is a body line that names the owner before the word `verbatim` and a quote. `scan` gives each candidate an ID from its header and remembers the last entry it read. When that header leaves the log, the tracker resumes by date. `--since-line N` starts from line N, inclusive. Scanning overlapping records keeps one copy of each candidate.
+A header with the owner tag, `RULING`, or `OWNER-ASK` is a candidate. A tag that starts or ends with a letter or digit must match a whole word. So is a body line that names the owner before the word `verbatim` and a quote. `scan` gives each candidate an ID from its header and remembers the last entry it read. When that header leaves the log, the tracker resumes by date. `--since-line N` starts from line N, inclusive. Scanning overlapping records keeps one copy of each candidate.
 
 `judge` compares candidates with a bounded selection of later entries. The judge can classify a candidate as an order, idea, owner-held item or owner-changed item. Ideas, owner holds and owner changes leave the active list. An order marked DONE needs a later entry that supports the work as requested. A worker's completion claim needs a commit, live check or landed result. Any citation outside the supplied entries is cleared. A DONE verdict without a valid citation becomes STALLED.
 
@@ -67,10 +67,12 @@ generalstaff orders cycle
 
 `report` writes `ORDERS-STATUS.md` at the GeneralStaff root. It lists breaches and stalled orders first, followed by moving, open and new orders and completions from the last seven days. `--brief` also prints at most 20 lines of counts and items needing attention. Close and reopen add manual actions to the order's history.
 
-`cycle` scans, judges and writes the report in one run. When the list of breaches or stalled orders changes, it appends one entry to the log addressed to the configured owner.
+`cycle` scans, judges and writes the report in one run. When the list of breaches or stalled orders changes, or an order in that list changes status, it appends one entry to the log addressed to the configured owner.
 
 ## Limits
 
 The judge sees entries with overlapping keywords, up to 25 ranked hits and five recent hits. It can miss progress written without shared terms or recorded elsewhere. The tracker checks that a citation points to a supplied entry. The judge decides what that entry supports. The configured endpoint receives the candidate and selected excerpts, so choose it with the contents of the log in mind.
 
 Keep distinct orders in distinct headers. Rewriting a header changes its ID. If an order's header has been archived, evidence selection uses the order's timestamp. Headers accept UTC, numeric offsets and named time zones.
+
+A line that starts with `## ` and has the dated header shape begins a new entry even inside a code fence, so indent example headers in an entry body. The log and state paths may point outside the GeneralStaff root, and the tracker trusts them as written. It rejects a log, state or report path that differs from another only by letter case, but it does not detect a symlink or hard link to the same file. The state file is trusted too: loading checks its top-level shape but not each order, so keep a copy before you edit it by hand.

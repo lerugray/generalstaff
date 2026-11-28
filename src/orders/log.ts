@@ -87,7 +87,11 @@ export function candidateWords(entry: LogEntry, ownerName: string, ownerTag: str
     return quote ? [quote.slice(1).find(Boolean)!] : [];
   });
   if (quotes.length) return quotes.join("\n");
-  if (entry.header.toLowerCase().includes(ownerTag.toLowerCase()) || /\b(?:RULING|OWNER-ASK)\b/.test(entry.header)) {
+  // A tag that starts or ends with a letter or digit matches whole words only, so "@ann" is not found in "@anna".
+  const before = /^[\p{L}\p{N}]/u.test(ownerTag) ? "(?<![\\p{L}\\p{N}])" : "";
+  const after = /[\p{L}\p{N}]$/u.test(ownerTag) ? "(?![\\p{L}\\p{N}])" : "";
+  const tag = new RegExp(`${before}${escapeRegex(ownerTag)}${after}`, "iu");
+  if (tag.test(entry.header) || /\b(?:RULING|OWNER-ASK)\b/.test(entry.header)) {
     return entry.body || entry.title;
   }
 }
@@ -120,7 +124,8 @@ export function relevantEvidence(
   const terms = keywords(`${order.title}\n${order.words}`);
   const hits = entries.flatMap((entry) => {
     const later = anchor ? entry.line > anchor.line && entry.at >= order.at : entry.at > order.at;
-    if (entry.author === ALERT_AUTHOR || !later) return [];
+    // A header posted again has the same ID as its order: never offer the order its own repeat as evidence.
+    if (entry.author === ALERT_AUTHOR || entry.id === order.id || !later) return [];
     const entryWords = new Set(wordsIn(`${entry.title}\n${entry.body}`).map((word) => word.toLowerCase()));
     const score = [...terms].filter((term) => entryWords.has(term)).length;
     return score ? [{ entry, score }] : [];

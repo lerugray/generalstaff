@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { checkDoorRule, parseDoorRules } from "../src/door_rules";
+import { checkDoorRule, matchesPattern, parseDoorRules } from "../src/door_rules";
 import { resolveDoorLaunch, resolveEngineerCommand } from "../src/engineer";
 import { validateProject } from "../src/projects";
 import type { GreenfieldTask } from "../src/types";
@@ -35,6 +35,55 @@ describe("door rule matching", () => {
       .toMatchObject({ decision: "pass", match: "declared_no", reason: "Verify existing files" });
     expect(checkDoorRule(rule, { text: "ART: yes\nART: no - Verify existing files" }, other))
       .toMatchObject({ decision: "refused", match: "declared", declared_no_reason: "Verify existing files" });
+  });
+
+  test("matches model and worker patterns as simple globs", () => {
+    expect(matchesPattern("claude-fable-example", "claude-fable-*")).toBe(true);
+    expect(matchesPattern("claude-fable-", "claude-fable-*")).toBe(true);
+    expect(matchesPattern("claude-fable", "claude-fable-*")).toBe(false);
+    expect(matchesPattern("gpt-6.2-codex-max", "gpt-*-codex*")).toBe(true);
+    expect(matchesPattern("gpt-6.2-code", "gpt-*-codex*")).toBe(false);
+    expect(matchesPattern("abc", "ab*bc")).toBe(false);
+    expect(matchesPattern("abbc", "ab*bc")).toBe(true);
+    expect(matchesPattern("a.b", "a.b")).toBe(true);
+    expect(matchesPattern("axb", "a.b")).toBe(false);
+    expect(matchesPattern("anything", "*")).toBe(true);
+    expect(matchesPattern("", "*")).toBe(true);
+    expect(matchesPattern("exact", "exact")).toBe(true);
+    expect(matchesPattern("exactly", "exact")).toBe(false);
+    expect(matchesPattern(undefined, "*")).toBe(false);
+    // A star never spans a line break, as the regular expression it replaced did not.
+    expect(matchesPattern("claude-fable-x\nrest", "claude-fable-*")).toBe(false);
+    expect(matchesPattern("claude-fable-x\u2028", "claude-fable-*")).toBe(false);
+  });
+
+  test("agrees with the regular expression it replaced on random glob and value pairs", () => {
+    const reference = (value: string, pattern: string) =>
+      new RegExp(`^${pattern.split("*").map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`, "u").test(value);
+    let seed = 20261128;
+    const next = (limit: number) => { // mulberry32
+      seed = (seed + 0x6d2b79f5) | 0;
+      let mixed = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
+      return Math.floor((((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296) * limit);
+    };
+    const pick = (alphabet: string[], length: number) => Array.from({ length }, () => alphabet[next(alphabet.length)]).join("");
+    for (let i = 0; i < 3000; i++) {
+      const pattern = pick(["a", "b", "-", ".", "*", "*"], next(8));
+      // Every other value is the pattern with each star filled in, so that many pairs match.
+      const value = i % 2 ? pick(["a", "b", "a", "b", "-", ".", "\n"], next(12))
+        : pattern.replace(/\*/g, () => pick(["a", "b", "-", ".", "a", "b", "a", "b", "a", "\n"], next(4)));
+      expect(matchesPattern(value, pattern)).toBe(reference(value, pattern));
+    }
+  });
+
+  test("a pattern with many stars cannot hang the dispatch check on a long model name", () => {
+    const pathological = parseDoorRules([{ ...RULE, allow: [{ model: "*a*a*a*a*a*a*b" }] }])![0];
+    const started = performance.now();
+    const check = checkDoorRule(pathological, { text: "ART: yes" }, { worker: "codex", model: "a".repeat(5000) });
+    expect(check.decision).toBe("refused");
+    expect(performance.now() - started).toBeLessThan(250);
+    expect(checkDoorRule(pathological, { text: "ART: yes" }, { worker: "codex", model: `${"a".repeat(5000)}b` }).decision).toBe("pass");
   });
 
   test("recognizes exempt words only as complete basename words", () => {

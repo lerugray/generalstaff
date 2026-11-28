@@ -102,8 +102,27 @@ function containsWord(text: string, phrase: string): boolean {
   return new RegExp(`(?<![\\p{L}\\p{N}])${pattern}(?![\\p{L}\\p{N}])`, "iu").test(text);
 }
 
-function matchesPattern(value: string | undefined, pattern: string): boolean {
-  return value !== undefined && new RegExp(`^${pattern.split("*").map(escapeRegex).join(".*")}$`, "u").test(value);
+/**
+ * Glob match where `*` stands for any run of characters except line breaks. It walks the fixed parts
+ * with indexOf instead of building a regular expression, so a pattern with many stars cannot make the
+ * dispatch check backtrack for minutes on a long model name.
+ */
+export function matchesPattern(value: string | undefined, pattern: string): boolean {
+  if (value === undefined) return false;
+  const parts = pattern.split("*");
+  if (parts.length === 1) return value === pattern;
+  if (/[\n\r\u2028\u2029]/.test(value)) return false;
+  const first = parts[0];
+  const last = parts[parts.length - 1];
+  if (value.length < first.length + last.length || !value.startsWith(first) || !value.endsWith(last)) return false;
+  const end = value.length - last.length;
+  let at = first.length;
+  for (const part of parts.slice(1, -1)) {
+    const found = value.indexOf(part, at);
+    if (found < 0 || found + part.length > end) return false;
+    at = found + part.length;
+  }
+  return true;
 }
 
 function allows(launch: DoorLaunch, allowance: DoorAllowance): boolean {

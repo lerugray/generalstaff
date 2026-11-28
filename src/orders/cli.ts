@@ -87,8 +87,11 @@ export async function runOrdersCli(args: string[], root: string): Promise<number
     }, 15_000);
     try {
       const state = await loadOrdersState(config.state_path);
-      const save = () => {
+      const requireLock = () => {
         if (!lock.handle.verify()) throw new Error("Orders state lock was lost");
+      };
+      const save = () => {
+        requireLock();
         return saveOrdersState(config.state_path, state);
       };
       const now = Date.now();
@@ -122,9 +125,13 @@ export async function runOrdersCli(args: string[], root: string): Promise<number
         const reportedAt = Date.now();
         if (applyOrderClock(state, reportedAt, config.stall_hours)) await save();
         const lines = new Map(entries.map((entry) => [entry.id, entry.line]));
+        requireLock();
         await writeOrdersReport(root, state, reportedAt, lines);
         console.log(options.brief ? buildOrdersBrief(state, lines) : "Wrote ORDERS-STATUS.md.");
-        if (options.command === "cycle" && await alertOnChanges(state, config, reportedAt)) await save();
+        if (options.command === "cycle") {
+          requireLock();
+          if (await alertOnChanges(state, config, reportedAt)) await save();
+        }
       }
       return stopped ? 1 : 0;
     } finally {

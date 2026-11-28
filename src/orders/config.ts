@@ -39,7 +39,9 @@ export function parseOrdersConfig(raw: unknown, root: string): OrdersConfig | un
 
   const log_path = resolve(root, string("log_path"));
   const state_path = resolve(root, string("state_path"));
-  if (new Set([log_path, state_path, resolve(root, "ORDERS-STATUS.md")]).size !== 3) {
+  // Compared without case: macOS and Windows open `orders-status.md` and `ORDERS-STATUS.md` as one file.
+  const distinct = [log_path, state_path, resolve(root, "ORDERS-STATUS.md")].map((path) => path.toLowerCase());
+  if (new Set(distinct).size !== 3) {
     throw new Error("The orders log, state and report must have different paths");
   }
   const stall_hours = number("stall_hours", 0) ?? 72;
