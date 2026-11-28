@@ -33,6 +33,7 @@ import { buildKimiCommand } from "./engineer_providers/kimi";
 import { ENGINEER_DISCIPLINE } from "./prompts/engineer_discipline";
 import { parseTaskClaimFromEngineerStdout } from "./prompts/engineer_claim";
 import { redactSecretsSafe } from "./secrets";
+import { createStreamRedactor } from "./stream_redactor";
 import { isStopFilePresent } from "./safety";
 import type { DoorLaunch } from "./door_rules";
 
@@ -329,35 +330,42 @@ export async function runEngineer(
     let stdoutCapture = "";
 
     // gs-secfix: run subprocess output through the same secret scanner used
-    // for diffs and reviewer prompts before persisting it. If the scanner
-    // throws, we emit a single warning and continue writing raw output rather
-    // than failing the cycle.
+    // for diffs and reviewer prompts before persisting it. Each stream gets a
+    // redactor that holds output until a piece of text is safe to scan on its
+    // own, so a secret split across two pipe chunks is still masked. If the
+    // scanner throws or reports a failure, the affected text is replaced by a
+    // placeholder and one warning is emitted; the cycle continues and no raw
+    // output is written.
     let redactionWarningEmitted = false;
-    function emitRedactionWarning(warning: string): void {
+    function emitRedactionWarning(detail: string): void {
       if (redactionWarningEmitted) return;
       redactionWarningEmitted = true;
+      const warning =
+        `[generalstaff] WARNING: secret redaction failed (${detail}); ` +
+        `output was withheld from the log and console`;
       logStream.write(`\n${warning}\n`);
       process.stderr.write(`${warning}\n`);
     }
-    function writeRedactedStream(
-      chunk: Buffer,
-      writeToConsole: (s: string) => void,
-    ): void {
-      const text = chunk.toString("utf8");
-      let output = text;
-      try {
-        const scan = redactSecretsSafe(text);
-        if (scan.warning) emitRedactionWarning(scan.warning);
-        output = scan.redacted;
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        emitRedactionWarning(
-          `[generalstaff] WARNING: secret redaction failed (${message}); ` +
-            `output is being persisted unredacted`,
-        );
-      }
-      logStream.write(output);
-      writeToConsole(output);
+    const stdoutRedactor = createStreamRedactor({
+      scan: redactSecretsSafe,
+      write: (s) => {
+        logStream.write(s);
+        process.stdout.write(s);
+      },
+      onFailure: emitRedactionWarning,
+    });
+    const stderrRedactor = createStreamRedactor({
+      scan: redactSecretsSafe,
+      write: (s) => {
+        logStream.write(s);
+        process.stderr.write(s);
+      },
+      onFailure: emitRedactionWarning,
+    });
+    // Idempotent: 'error' and 'close' both fire when a spawn fails.
+    function flushOutput(): void {
+      stdoutRedactor.flush();
+      stderrRedactor.flush();
     }
 
     // Unix: detach into a new process group so STOP/timeout can signal the
@@ -377,7 +385,7 @@ export async function runEngineer(
     setActiveEngineerChild(child);
 
     child.stdout?.on("data", (chunk: Buffer) => {
-      writeRedactedStream(chunk, (s) => process.stdout.write(s));
+      stdoutRedactor.push(chunk);
       if (stdoutBytes < stdoutCapBytes) {
         const s = chunk.toString("utf8");
         const room = stdoutCapBytes - stdoutBytes;
@@ -387,7 +395,7 @@ export async function runEngineer(
     });
 
     child.stderr?.on("data", (chunk: Buffer) => {
-      writeRedactedStream(chunk, (s) => process.stderr.write(s));
+      stderrRedactor.push(chunk);
     });
 
     let timedOut = false;
@@ -416,6 +424,8 @@ export async function runEngineer(
     }
 
     child.on("close", async (code) => {
+      // Held output goes out before the footer and before anything else is written.
+      flushOutput();
       clearTimeout(timer);
       if (claimTimer !== undefined) clearTimeout(claimTimer);
       // The leader closing is not group termination: members that
@@ -461,6 +471,7 @@ export async function runEngineer(
     });
 
     child.on("error", async (err) => {
+      flushOutput();
       clearTimeout(timer);
       if (claimTimer !== undefined) clearTimeout(claimTimer);
       settleOwnedUnixProcessGroup(child, killOpts);

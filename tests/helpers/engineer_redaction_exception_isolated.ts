@@ -36,7 +36,9 @@ describe("engineer secret redaction failure path (isolated)", () => {
     setRootDir(TEST_DIR);
 
     try {
-      const project = makeProject({ engineer_command: "echo 'keep going'" });
+      // The shell joins "payload-" and "2" at run time, so the logged command
+      // never contains the output text "payload-2".
+      const project = makeProject({ engineer_command: `echo 'payload-'"$((1+1))"` });
       const result = await runEngineer(project, "cycle-redact-fail");
 
       expect(result.exitCode).toBe(0);
@@ -44,7 +46,8 @@ describe("engineer secret redaction failure path (isolated)", () => {
 
       const log = readFileSync(result.logPath, "utf8");
       expect(log).toContain("secret redaction failed");
-      expect(log).toContain("keep going");
+      expect(log).toContain("[REDACTED:redaction_failed]");
+      expect(log).not.toContain("payload-2");
     } finally {
       rmSync(TEST_DIR, { recursive: true, force: true });
     }

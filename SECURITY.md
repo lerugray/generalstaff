@@ -38,10 +38,13 @@ OpenRouter, etc.) are read from one of:
 
 GeneralStaff does not intentionally record credentials. Subprocess
 output (engineer and verification logs) is run through the same secret
-scanner used for diffs before it is written to disk. A subprocess that
-prints a secret in a novel format the patterns do not recognize could
-still be persisted, so treat those logs with the same care as the
-project source.
+scanner used for diffs before it is written to disk. The engineer log
+is scanned a line at a time (a private-key block as a whole), so a
+secret split across two reads is still masked; if the scanner fails,
+that output is replaced with a placeholder rather than written. A
+subprocess that prints a secret in a novel format the patterns do not
+recognize could still be persisted, so treat those logs with the same
+care as the project source.
 
 ## Recommended file-system protections
 

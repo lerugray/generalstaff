@@ -1800,4 +1800,46 @@ describe("engineer subprocess secret redaction", () => {
     expect(log).toContain("[REDACTED:openai_token]");
     expect(log).not.toContain(openaiValue);
   });
+
+  it("redacts a secret that arrives split across two output chunks", async () => {
+    const first = "sk-proj-abcdefghij";
+    const second = "klmnopqrstuvwxyz123456";
+    const joined = first + second;
+    // The command holds the two halves apart, so the logged command line
+    // never contains the whole token; only the child's output does.
+    const project = makeProject({
+      engineer_command: `printf '%s' '${first}'; sleep 0.4; printf '%s\\n' '${second}'`,
+    });
+    const result = await runEngineer(project, "cycle-redact-split-stdout");
+
+    expect(result.exitCode).toBe(0);
+    const log = readFileSync(result.logPath, "utf8");
+    expect(log).toContain("[REDACTED:openai_token]");
+    expect(log).not.toContain(joined);
+  });
+
+  it("redacts a secret split across chunks on stderr", async () => {
+    const first = "AKIAABCDEFGH";
+    const second = "IJKLMNOP";
+    const project = makeProject({
+      engineer_command: `printf '%s' '${first}' >&2; sleep 0.4; printf '%s\\n' '${second}' >&2`,
+    });
+    const result = await runEngineer(project, "cycle-redact-split-stderr");
+
+    expect(result.exitCode).toBe(0);
+    const log = readFileSync(result.logPath, "utf8");
+    expect(log).toContain("[REDACTED:aws_access_key]");
+    expect(log).not.toContain(first + second);
+  });
+
+  it("writes output that ends without a newline", async () => {
+    const project = makeProject({ engineer_command: "printf 'final words'" });
+    const result = await runEngineer(project, "cycle-redact-no-newline");
+
+    expect(result.exitCode).toBe(0);
+    const log = readFileSync(result.logPath, "utf8");
+    const bodyAndFooter = log.slice(log.indexOf("=".repeat(40)));
+    expect(bodyAndFooter).toContain("final words");
+    expect(bodyAndFooter.indexOf("final words")).toBeLessThan(bodyAndFooter.indexOf("Exit code:"));
+  });
 });

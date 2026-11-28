@@ -9,7 +9,7 @@ const HELPER = join(
 );
 
 describe("engineer secret redaction failure path", () => {
-  it("does not fail the cycle when the secret scanner throws", async () => {
+  it("does not fail the cycle, or write raw output, when the secret scanner throws", async () => {
     const result = await new Promise<{
       exitCode: number | null;
       stdout: string;
@@ -32,9 +32,10 @@ describe("engineer secret redaction failure path", () => {
     });
 
     expect(result.exitCode).toBe(0);
-    expect(result.stdout + result.stderr).toContain(
-      "secret redaction failed",
-    );
-    expect(result.stdout + result.stderr).toContain("keep going");
+    const combined = result.stdout + result.stderr;
+    expect(combined).toContain("secret redaction failed");
+    // Console output is withheld too, not only the log.
+    expect(combined).toContain("[REDACTED:redaction_failed]");
+    expect(combined).not.toContain("payload-2");
   });
 });
