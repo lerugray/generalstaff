@@ -7,6 +7,11 @@ The format is loosely based on [Keep a Changelog](https://keepachangelog.com/en/
 in practice, entries prioritize
 *why-it-shipped* over taxonomical neatness.
 
+## v0.19.0 — 2026-11-28
+
+- The opt-in [orders tracker](docs/ORDERS-TRACKER.md) compares the owner's orders with the log and surfaces breaches and stalls, including when the judge is unavailable.
+- Opt-in [door rules](docs/DOOR-RULES.md) refuse dispatch when a task requires a different model or worker and log each check.
+
 ## v0.18.1 — 2026-11-07
 
 Running the test suite can no longer commit your staged work, neither can GeneralStaff's own state commits, and CI is green again.

@@ -17,6 +17,7 @@ import {
 } from "./state";
 import { appendProgress } from "./audit";
 import { runEngineer, type EngineerResult } from "./engineer";
+import { checkDispatchDoors, type DoorLaunch } from "./door_rules";
 import { loadTasks, nextBotPickableTask } from "./tasks";
 import { runAdvisor, buildAdvisorPlan, normalizeAdvisorConfig } from "./advisor";
 import { runJudgmentGate, shouldGateSkipCycle } from "./judgment_gate";
@@ -879,12 +880,33 @@ export async function executeCycle(
   let branch = project.branch;
   let voiceReferencePaths: string[] = [];
   let nextTask: GreenfieldTask | undefined;
+  let doorLaunch: DoorLaunch | undefined;
   let engineerResult: EngineerResult | undefined;
   let mainHeadStartSha = "unknown";
   /** Digest of diff.patch bytes as written; frozen onto cycle_end (closes G2). */
   let writtenPatchDigest: string | null = null;
 
   assemble: {
+    if (config.door_rules?.length) {
+      nextTask = await peekNextBotPickableTask(project, cycleId, sessionExcludedTaskIds);
+      const { resolveDoorLaunch } = await import("./engineer");
+      doorLaunch = resolveDoorLaunch(project, nextTask);
+      let refusal: string | undefined;
+      try {
+        refusal = await checkDispatchDoors(
+          config.door_rules, join(getRootDir(), config.state_dir, "door-checks.jsonl"),
+          project, nextTask, doorLaunch, cycleId,
+        );
+      } catch (error) {
+        refusal = `Could not log the door check. ${(error as Error).message}`;
+      }
+      if (refusal) {
+        result.reason = `REFUSED: ${refusal}`;
+        console.error(result.reason);
+        break assemble;
+      }
+    }
+
     // 1. Pre-flight skip paths
     if (await isStopFilePresent()) {
       console.log("STOP file detected — aborting cycle.");
@@ -933,11 +955,9 @@ export async function executeCycle(
     //     through silently (loadTasks returns [] when the file is
     //     missing); malformed tasks.json logs a task_peek_failed event
     //     (gs-281) so operators have a grep-able signal.
-    nextTask = await peekNextBotPickableTask(
-      project,
-      cycleId,
-      sessionExcludedTaskIds,
-    );
+    if (!doorLaunch) {
+      nextTask = await peekNextBotPickableTask(project, cycleId, sessionExcludedTaskIds);
+    }
 
     // 1b. Creative-work detection. Requires BOTH task-level `creative: true`
     //     AND project-level `creative_work_allowed: true` — if only one is
@@ -1323,6 +1343,7 @@ export async function executeCycle(
       dryRun,
       nextTask,
       engineerCtx,
+      ...(doorLaunch ? [{ doorLaunch }] : []),
     );
     console.log(
       `Engineer finished: exit=${engineerResult.exitCode}, ` +

@@ -26,14 +26,15 @@ import type {
   GreenfieldTask,
   CycleCreativeContext,
 } from "./types";
-import { buildAiderCommand } from "./engineer_providers/aider";
-import { buildGrokCommand } from "./engineer_providers/grok";
+import { buildAiderCommand, DEFAULT_AIDER_MODEL } from "./engineer_providers/aider";
+import { buildGrokCommand, DEFAULT_GROK_MODEL } from "./engineer_providers/grok";
 import { buildCodexCommand } from "./engineer_providers/codex";
 import { buildKimiCommand } from "./engineer_providers/kimi";
 import { ENGINEER_DISCIPLINE } from "./prompts/engineer_discipline";
 import { parseTaskClaimFromEngineerStdout } from "./prompts/engineer_claim";
 import { redactSecretsSafe } from "./secrets";
 import { isStopFilePresent } from "./safety";
+import type { DoorLaunch } from "./door_rules";
 
 export type { CycleCreativeContext };
 
@@ -47,6 +48,7 @@ export interface RunEngineerOptions {
   timeoutMs?: number;
   /** SIGKILL escalation delay after SIGTERM, in ms. Default 10s. */
   escalationMs?: number;
+  doorLaunch?: DoorLaunch;
 }
 
 export interface EngineerResult {
@@ -69,79 +71,79 @@ export interface EngineerResult {
 export { killChildTree, getActiveEngineerChild, killActiveEngineer, markOwnedUnixProcessGroup } from "./active_engineer";
 export type { KillableChild, KillChildTreeOptions } from "./active_engineer";
 
-// Resolve the final bash command string for a cycle.
-//
-// Precedence on provider + model (gs-275 added the task-level tier):
-//   1. Task override (task.engineer_provider / task.engineer_model)
-//   2. Project default (project.engineer_provider / project.engineer_model)
-//   3. Built-in default ("claude" / provider-specific model default)
-//
-// Task-level overrides let a project mix engineers across its task
-// queue — e.g. route type/fixture/e2e/CSS tasks to aider+OpenRouter
-// for quota-free execution while keeping React component scaffolding
-// on claude where it works. The dispatcher peeks at the next
-// bot-pickable task upstream of the engineer spawn (see cycle.ts)
-// so we know which override applies before the engineer subprocess
-// reads tasks.json itself.
-//
-// The "claude" path uses project.engineer_command verbatim with
-// ${cycle_budget_minutes} expanded. Any non-claude provider has GS
-// generate the full invocation; engineer_command is ignored there.
-//
-// SAFETY INVARIANT (security audit 2026-04-19, still applies): only
-// numeric or otherwise shell-safe template variables may be substituted
-// into engineer_command for the claude path. cycle_budget_minutes is
-// a parsed integer so it's safe. Any new template variable whose value
-// comes from user-facing string content (task title, free-text config)
-// must be shell-quoted before substitution. For non-claude providers,
-// the provider module owns escaping of every interpolated value — see
-// engineer_providers/aider.ts shellSingleQuote for the pattern.
+// Share the task → project → built-in precedence between dispatch and launch.
+function selectEngineer(project: ProjectConfig, task?: GreenfieldTask): {
+  provider: EngineerProvider; source: "task" | "project" | "default";
+} {
+  if (task?.engineer_provider) return { provider: task.engineer_provider, source: "task" };
+  if (project.engineer_provider) return { provider: project.engineer_provider, source: "project" };
+  return { provider: "claude", source: "default" };
+}
+
+const MODEL_PLACEHOLDER = "${engineer_model}";
+const EFFORT_PLACEHOLDER = "${engineer_effort}";
+
+export function resolveDoorLaunch(project: ProjectConfig, task?: GreenfieldTask): DoorLaunch {
+  const { provider: worker } = selectEngineer(project, task);
+  const model = task?.engineer_model ?? project.engineer_model;
+  const effort = task?.engineer_effort ?? project.engineer_effort;
+  if (worker === "claude") {
+    return {
+      worker,
+      model: model && /^[a-z\d][\w.:/@+-]*$/i.test(model) &&
+        project.engineer_command.includes(MODEL_PLACEHOLDER) ? model : undefined,
+      effort: project.engineer_command.includes(EFFORT_PLACEHOLDER) ? effort : undefined,
+    };
+  }
+  if (worker === "aider") return { worker, model: model ?? DEFAULT_AIDER_MODEL };
+  if (worker === "grok") return { worker, model: model ?? DEFAULT_GROK_MODEL };
+  return { worker, model, effort: worker === "codex" ? effort : undefined };
+}
+
+function shellArgument(value: string | undefined): string {
+  return "'" + (value ?? "").replaceAll("'", "'\"'\"'") + "'";
+}
+
+// Claude expands shell-safe template arguments in the project's command.
+// Generated provider commands own the quoting for their own arguments.
 export function resolveEngineerCommand(
   project: ProjectConfig,
   nextTask?: GreenfieldTask,
   context?: CycleCreativeContext,
+  doorLaunch?: DoorLaunch,
 ): {
   provider: EngineerProvider;
   command: string;
   source: "task" | "project" | "default";
 } {
-  // Precedence resolution. Track source so the audit log can show where
-  // the provider choice came from — useful when diagnosing why one cycle
-  // used aider and the next used claude.
-  let provider: EngineerProvider;
-  let source: "task" | "project" | "default";
-  if (nextTask?.engineer_provider) {
-    provider = nextTask.engineer_provider;
-    source = "task";
-  } else if (project.engineer_provider) {
-    provider = project.engineer_provider;
-    source = "project";
-  } else {
-    provider = "claude";
-    source = "default";
-  }
+  const { provider, source } = selectEngineer(project, nextTask);
 
   // Model override follows the same precedence but is applied by the
   // provider module itself (it reads project.engineer_model). For the
   // task-level model override to take effect we synthesize a project
-  // config with the task's model overlaid. Claude path doesn't honor
-  // engineer_model (the model is inside the project's own wrapper
-  // script), so the overlay is only meaningful for non-claude paths.
+  // config with the task's model overlaid. With door rules active, a
+  // Claude wrapper receives the settings through explicit placeholders.
   const effectiveProject: ProjectConfig =
     nextTask?.engineer_model
       ? { ...project, engineer_model: nextTask.engineer_model }
       : project;
 
   switch (provider) {
-    case "claude":
+    case "claude": {
+      let command = project.engineer_command.replace(
+        /\$\{cycle_budget_minutes\}/g,
+        String(project.cycle_budget_minutes),
+      );
+      if (doorLaunch) {
+        command = command.replaceAll(MODEL_PLACEHOLDER, () => shellArgument(doorLaunch.model))
+          .replaceAll(EFFORT_PLACEHOLDER, () => shellArgument(doorLaunch.effort));
+      }
       return {
         provider,
         source,
-        command: project.engineer_command.replace(
-          /\$\{cycle_budget_minutes\}/g,
-          String(project.cycle_budget_minutes),
-        ),
+        command,
       };
+    }
     case "aider":
       return {
         provider,
@@ -158,7 +160,7 @@ export function resolveEngineerCommand(
       return {
         provider,
         source,
-        command: buildCodexCommand(effectiveProject, context, nextTask),
+        command: buildCodexCommand(effectiveProject, context, nextTask, doorLaunch?.effort),
       };
     case "kimi":
       return {
@@ -182,7 +184,7 @@ export async function runEngineer(
   const cycDir = ensureCycleDir(project.id, cycleId, config);
   const logPath = join(cycDir, "engineer.log");
 
-  const { provider, command, source } = resolveEngineerCommand(project, nextTask, context);
+  const { provider, command, source } = resolveEngineerCommand(project, nextTask, context, runOpts.doorLaunch);
 
   await appendProgress(project.id, "engineer_invoked", {
     provider,
@@ -320,6 +322,7 @@ export async function runEngineer(
       nextTask?.id != null
         ? { GENERALSTAFF_PEEKED_TASK_ID: nextTask.id }
         : {};
+    const doorEnv = runOpts.doorLaunch ? { GENERALSTAFF_DOOR_CHECKED: "1" } : {};
 
     const stdoutCapBytes = 256 * 1024;
     let stdoutBytes = 0;
@@ -365,7 +368,7 @@ export async function runEngineer(
     const child = spawn("bash", ["-c", command], {
       cwd: project.path,
       stdio: ["ignore", "pipe", "pipe"],
-      env: { ...process.env, ...rootEnv, ...creativeEnv, ...disciplineEnv, ...peekedTaskEnv },
+      env: { ...process.env, ...rootEnv, ...creativeEnv, ...disciplineEnv, ...peekedTaskEnv, ...doorEnv },
       detached: isolateUnixGroup,
     });
     if (isolateUnixGroup) {

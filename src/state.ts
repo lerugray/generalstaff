@@ -98,7 +98,7 @@ const ATOMIC_WRITE_NAME_ATTEMPTS = 8;
 // acquire this queue while saving, and atomic writes never acquire that one.
 const atomicWriteChains = new Map<string, Promise<void>>();
 
-function atomicWrite(filePath: string, data: string): Promise<void> {
+export function atomicWrite(filePath: string, data: string): Promise<void> {
   // Capture cwd before waiting, including for writers queued behind a save.
   const destination = resolve(filePath);
   const prior = atomicWriteChains.get(destination) ?? Promise.resolve();

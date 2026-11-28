@@ -1,6 +1,8 @@
 // GeneralStaff — shared type definitions
 // Lock JSON contracts before logic (build step 2)
 
+import type { DoorEffort, DoorRule } from "./door_rules";
+
 // --- Reviewer verdict ---
 
 export type ReviewerVerdict = "verified" | "verified_weak" | "verification_failed";
@@ -447,6 +449,7 @@ export interface ProjectConfig {
   // (OPENROUTER_API_KEY for aider, etc.).
   engineer_provider?: EngineerProvider;
   engineer_model?: string;
+  engineer_effort?: DoorEffort;
   // gs-278: creative-work opt-in (Hard Rule #1's "opt-in plugins with
   // explicit warnings" clause). When true AND a picked task has
   // `creative: true`, the dispatcher routes the cycle to the creative
@@ -616,6 +619,7 @@ export interface DispatcherConfig {
   // v11 (2026-11-01): headless co-seats — see DESIGN.md §v11. Validated at
   // load (a malformed block throws). Absent => no co-seats declared.
   co_seats?: CoSeatConfig[];
+  door_rules?: DoorRule[];
 }
 
 // --- Co-seats (DESIGN.md §v11) ---
@@ -888,6 +892,8 @@ export interface SingleCycleOptions {
 export interface GreenfieldTask {
   id: string;
   title: string;
+  description?: string;
+  card_path?: string;
   status: "pending" | "in_progress" | "done" | "skipped" | "superseded";
   priority: number;
   // gs-195: optional bot-pickability guards. When a task's engineer
@@ -911,6 +917,7 @@ export interface GreenfieldTask {
   // while keeping claude for the subset where it doesn't.
   engineer_provider?: EngineerProvider;
   engineer_model?: string;
+  engineer_effort?: DoorEffort;
   // gs-278: creative-work opt-in (Hard Rule #1 carve-out). Creative
   // tasks produce drafts in the project's creative_work_drafts_dir,
   // on the project's creative_work_branch, with reviewer gate

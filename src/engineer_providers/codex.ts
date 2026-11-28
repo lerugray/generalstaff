@@ -16,6 +16,7 @@
 // other provider path after the engineer exits).
 
 import type { ProjectConfig, CycleCreativeContext, GreenfieldTask } from "../types";
+import type { DoorEffort } from "../door_rules";
 import { buildAiderPrompt } from "./aider";
 import { GENERALSTAFF_TASK_CLAIM_PREFIX } from "../prompts/engineer_claim";
 
@@ -37,6 +38,7 @@ export function buildCodexCommand(
   project: ProjectConfig,
   context?: CycleCreativeContext,
   nextTask?: GreenfieldTask,
+  effort?: DoorEffort,
 ): string {
   const model = project.engineer_model;
   const prompt = buildAiderPrompt(project, context, nextTask);
@@ -62,6 +64,7 @@ export function buildCodexCommand(
     model != null && model !== ""
       ? `echo "Model: ${shellSingleQuote(model)}"`
       : `echo "Model: (Codex CLI default)"`;
+  const effortFlag = effort ? ` -c ${shellSingleQuote(`model_reasoning_effort="${effort}"`)}` : "";
 
   if (!Number.isInteger(project.cycle_budget_minutes)) {
     throw new Error(
@@ -163,7 +166,7 @@ codex exec \\
   --ignore-user-config \\
   --skip-git-repo-check \\
   --cd "\$WORKTREE_DIR" \\
-  -s workspace-write${modelFlag} \\
+  -s workspace-write${modelFlag}${effortFlag} \\
   "\$MSG"
 
 EXIT=\$?

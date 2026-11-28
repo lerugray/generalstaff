@@ -17,7 +17,7 @@ import { join } from "path";
 import { parse as parseYaml } from "yaml";
 import { getRootDir } from "../state";
 import { createOllamaProvider } from "./ollama";
-import { createOpenRouterProvider } from "./openrouter";
+import { createChatCompletionsProvider, createOpenRouterProvider } from "./openrouter";
 import type {
   LLMProvider,
   ProviderDescriptor,
@@ -26,12 +26,13 @@ import type {
 } from "./types";
 
 const NOOP_PROVIDER_ID = "noop";
-const ALLOWED_KINDS: readonly ProviderKind[] = ["ollama", "openrouter", "claude"];
+const ALLOWED_KINDS: readonly ProviderKind[] = ["ollama", "openrouter", "claude", "openai_compatible"];
 const ALLOWED_ROLES: readonly ProviderRole[] = [
   "digest",
   "cycle_summary",
   "classifier",
   "spec_checker",
+  "order_judge",
 ];
 
 export class ProviderConfigError extends Error {
@@ -52,6 +53,7 @@ function emptyRoutes(): Record<ProviderRole, string> {
     cycle_summary: NOOP_PROVIDER_ID,
     classifier: NOOP_PROVIDER_ID,
     spec_checker: NOOP_PROVIDER_ID,
+    order_judge: NOOP_PROVIDER_ID,
   };
 }
 
@@ -87,6 +89,11 @@ function validateDescriptor(raw: unknown, index: number): ProviderDescriptor {
   if (r.host !== undefined && typeof r.host !== "string") {
     throw new ProviderConfigError(
       `provider_config.yaml: providers[${index}].host must be a string when present (got ${JSON.stringify(r.host)})`,
+    );
+  }
+  if (r.kind === "openai_compatible" && (typeof r.host !== "string" || !/^https?:\/\//i.test(r.host))) {
+    throw new ProviderConfigError(
+      `provider_config.yaml: providers[${index}].host must be an HTTP(S) base URL for openai_compatible`,
     );
   }
   if (r.api_key_env !== undefined && typeof r.api_key_env !== "string") {
@@ -235,6 +242,8 @@ function instantiateProvider(
       return createOllamaProvider(descriptor);
     case "openrouter":
       return createOpenRouterProvider(descriptor);
+    case "openai_compatible":
+      return createChatCompletionsProvider(descriptor);
     case "claude":
       throw new ProviderConfigError(
         `Provider kind '${descriptor.kind}' not implemented in Phase 2 — see src/reviewer.ts for inline dispatch`,

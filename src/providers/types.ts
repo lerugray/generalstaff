@@ -4,18 +4,21 @@
 // describe digest / cycle_summary / classifier routing ONLY — reviewer
 // dispatch remains inline in src/reviewer.ts per Phase 2 scoping.
 
-export type ProviderKind = "ollama" | "openrouter" | "claude";
+export type ProviderKind = "ollama" | "openrouter" | "claude" | "openai_compatible";
 
 export type ProviderRole =
   | "digest"
   | "cycle_summary"
   | "classifier"
-  | "spec_checker";
+  | "spec_checker"
+  | "order_judge";
 
 export interface ProviderInvokeOptions {
   timeoutMs?: number;
   maxTokens?: number;
   temperature?: number;
+  systemPrompt?: string;
+  jsonMode?: boolean;
 }
 
 export interface ProviderInvokeResult {
@@ -25,6 +28,7 @@ export interface ProviderInvokeResult {
   // ("stop" is a normal finish). Callers that need a finished reply (the
   // spec-anchor gate) treat any other value as incomplete.
   finish_reason?: string;
+  usage?: { inputTokens: number; outputTokens: number };
 }
 
 export interface ProviderHealth {

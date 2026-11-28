@@ -16,6 +16,7 @@
 #   - cycle_summary   per-cycle plain-English summaries (Phase 2+)
 #   - classifier      work-item classification (Phase 2+)
 #   - spec_checker    the spec-anchor gate's model (optional; v0.18.0)
+#   - order_judge     the orders tracker's model (optional; v0.19.0)
 #
 # The REVIEWER role is NOT controlled here. Reviewer dispatch remains
 # inline in src/reviewer.ts and is selected at launch via the
@@ -58,7 +59,7 @@
 # ----------------------------------------------------------------------
 providers:
   - id: ollama_llama3                       # stable id; routes: references it
-    kind: ollama                            # one of: ollama | openrouter | claude
+    kind: ollama                            # one of: ollama | openrouter | claude | openai_compatible
     model: llama3:8b                        # model name as Ollama sees it
     host: http://localhost:11434            # optional; default is localhost:11434
 
@@ -71,6 +72,13 @@ providers:
     # Replace the placeholder before assigning a route to this provider.
     # Choose a model and check its current pricing at https://openrouter.ai/models.
     # Model availability/pricing belongs to the provider; this example promises neither.
+
+  # Optional JSON-mode chat endpoint for the orders tracker.
+  # - id: order_judge_local
+  #   kind: openai_compatible
+  #   model: judge-model
+  #   host: http://localhost:8080/v1
+  #   api_key_env: JUDGE_API_KEY           # omit for an unauthenticated endpoint
 
 # ----------------------------------------------------------------------
 # Routes — which provider handles which role
@@ -92,3 +100,4 @@ routes:
   # unrouted to use the inline OpenRouter path (GENERALSTAFF_SPEC_GATE_MODEL).
   # Route it to a provider that can follow a strict JSON reply:
   #   spec_checker: openrouter_remote
+  # order_judge: order_judge_local       # see docs/ORDERS-TRACKER.md

@@ -528,3 +528,15 @@ dispatcher:
   #       remote: origin
   #       branch: main
   #       dir: co-seat/main
+
+# Optional fleet settings. See docs/ORDERS-TRACKER.md and docs/DOOR-RULES.md.
+# orders:
+#   log_path: state/inbox.md
+#   state_path: state/orders.json
+#   owner_name: the owner
+#
+# door_rules:
+#   - name: art
+#     match: { declared: "ART: yes", keywords: [sprite, illustration] }
+#     allow: [{ model: "claude-fable-*", effort_at_least: xhigh }]
+#     exempt_card_names: [LOOK, REVIEW, AUDIT, STUDY, VERIFY]

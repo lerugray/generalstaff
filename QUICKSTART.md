@@ -103,6 +103,8 @@ The bot never touches `master`. You decide when (and whether) to integrate the w
 
 ## Where to go next
 
+- [Orders tracker](docs/ORDERS-TRACKER.md) follows the owner's orders across the fleet's log.
+- [Door rules](docs/DOOR-RULES.md) require a model or worker for a class of work.
 - [`CHANGELOG.md`](CHANGELOG.md) — what's new in this version.
 - [`AGENTS.md`](AGENTS.md) — agent-config standard adopted by this repo (also Cursor / Aider / Codex / Zed).
 - [`SECURITY.md`](SECURITY.md) — key storage, OS-level recommendations, threat model.

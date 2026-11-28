@@ -16,6 +16,7 @@ import {
 import { getRootDir } from "./state";
 import { matchesHandsOff } from "./safety";
 import { redactSecrets } from "./secrets";
+import { parseDoorEffort, parseDoorRules } from "./door_rules";
 import {
   CO_SEAT_AUTHORITY_DEFAULTS,
   CO_SEAT_DEFAULTS,
@@ -1152,6 +1153,9 @@ export function validateProject(raw: Record<string, unknown>): ProjectConfig {
     notes: raw.notes as string | undefined,
     engineer_provider: engineerProvider,
     engineer_model: engineerModel,
+    ...(raw.engineer_effort !== undefined
+      ? { engineer_effort: parseDoorEffort(raw.engineer_effort, `project ${id}.engineer_effort`) }
+      : {}),
     creative_work_allowed: creativeWorkAllowed,
     creative_work_branch: creativeWorkBranch,
     creative_work_drafts_dir: creativeWorkDraftsDir,
@@ -1270,6 +1274,11 @@ export function validateConfig(
     return { errors };
   }
   const obj = raw as Record<string, unknown>;
+  try {
+    parseDoorRules(obj.door_rules);
+  } catch (error) {
+    errors.push((error as Error).message);
+  }
   const rawProjects = obj.projects;
   if (!Array.isArray(rawProjects)) {
     errors.push("projects.yaml: must contain a 'projects' array");
@@ -1296,6 +1305,11 @@ export function validateConfig(
       continue;
     }
     const pr = p as Record<string, unknown>;
+    try {
+      parseDoorEffort(pr.engineer_effort, `project[${i}].engineer_effort`);
+    } catch (error) {
+      errors.push((error as Error).message);
+    }
     const id =
       typeof pr.id === "string" && pr.id !== ""
         ? pr.id
@@ -2398,6 +2412,7 @@ export async function loadProjectsYaml(
   const dispatcher = validateDispatcher(
     parsed.dispatcher as Record<string, unknown> | undefined,
   );
+  if (parsed.door_rules !== undefined) dispatcher.door_rules = parseDoorRules(parsed.door_rules);
 
   // gs-297: cross-scope budget invariant must be checked after both
   // dispatcher and projects are parsed.

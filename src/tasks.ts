@@ -5,6 +5,7 @@ import { readFile, writeFile, mkdir } from "fs/promises";
 import { join, dirname } from "path";
 import { getRootDir } from "./state";
 import { matchesHandsOff } from "./safety";
+import { parseDoorEffort } from "./door_rules";
 import type { GreenfieldTask, EngineerProvider } from "./types";
 import { VALID_ENGINEER_PROVIDERS } from "./types";
 
@@ -120,6 +121,11 @@ function validateTaskEntry(
         `${loc}: 'engineer_model' must be a non-empty string if set, got ${JSON.stringify(rec.engineer_model)}`,
       );
     }
+  }
+  try {
+    parseDoorEffort(rec.engineer_effort, `${loc}.engineer_effort`);
+  } catch (error) {
+    throw new TaskValidationError((error as Error).message);
   }
 
   // gs-278: creative-work opt-in (Hard Rule #1 carve-out). Tasks that

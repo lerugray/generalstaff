@@ -2070,3 +2070,17 @@ guard re-checks the pin, so a turn that edits its authority loses it within
 the same turn; the daily caps sit behind a lock; a failed turn's events carry
 forward; the deadline stops a running turn; re-parking a resolved item
 returns the person's answer.
+
+## v0.19 — Orders tracker and door rules
+
+The [orders tracker](docs/ORDERS-TRACKER.md) compares an owner's orders with
+subsequent records. Header IDs survive line shifts, and the judge can cite
+only entries supplied with the request. The tracker keeps a local state
+file, applies aging rules without a model call, and puts changes to the
+attention list back into the operator's log.
+
+[Door rules](docs/DOOR-RULES.md) check the selected task and its launch
+settings before a cycle reaches its other gates. The check uses the same
+provider precedence as the launch. A model or effort requirement needs an
+explicit launch setting. An opaque wrapper cannot establish one by naming
+a model in task metadata alone.

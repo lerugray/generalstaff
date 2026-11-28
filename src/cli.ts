@@ -373,6 +373,9 @@ Usage:
     Example: generalstaff co-seat go --id=main --days=7
     Example: generalstaff co-seat status --id=main
 
+  generalstaff orders <scan|judge|report|close|reopen|cycle>  Track owner orders
+    Run generalstaff orders --help for command options.
+
   generalstaff spec check --project=<id> --task=<id> [--json] [--override "<reason>"]
   generalstaff spec check --anchor <file> --card <file> [--json]
   generalstaff spec audit --project=<id> [--out <file>]
@@ -573,6 +576,11 @@ switch (command) {
       console.error(`Aides: ${(error as Error).message}`);
       process.exitCode = 1;
     }
+    break;
+  }
+  case "orders": {
+    const { runOrdersCli } = await import("./orders/cli");
+    process.exitCode = await runOrdersCli(args.slice(1), getRootDir());
     break;
   }
   case "spec": {
@@ -1244,10 +1252,11 @@ switch (command) {
       console.error("Error: --project=<id> is required");
       process.exit(1);
     }
-    await runSingleCycle({
+    const result = await runSingleCycle({
       projectId: values.project,
       dryRun: values["dry-run"]!,
     });
+    if (result.reason.startsWith("REFUSED: ")) process.exitCode = 1;
     break;
   }
 

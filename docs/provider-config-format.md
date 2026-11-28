@@ -56,7 +56,7 @@ errors surface as `ProviderConfigError`.
 ```yaml
 providers:
   - id: <string>
-    kind: <ollama | openrouter | claude>
+    kind: <ollama | openrouter | claude | openai_compatible>
     model: <string>
     host: <string>            # optional
     api_key_env: <string>     # optional
@@ -78,10 +78,10 @@ Anything else that fails validation throws `ProviderConfigError`.
 | Field         | Required | Type   | Notes                                                      |
 | ------------- | -------- | ------ | ---------------------------------------------------------- |
 | `id`          | yes      | string | Non-empty. Must be unique across the `providers` array.    |
-| `kind`        | yes      | string | One of `ollama`, `openrouter`, `claude`.                   |
+| `kind`        | yes      | string | One of `ollama`, `openrouter`, `claude`, `openai_compatible`.                   |
 | `model`       | yes      | string | Non-empty. Interpreted per-kind (see §3).                  |
-| `host`        | no       | string | Only meaningful for `ollama`. Defaults to `localhost:11434`. |
-| `api_key_env` | no       | string | Reserved for future `openrouter` / `claude` wiring.        |
+| `host`        | no       | string | HTTP(S) base URL. Required for `openai_compatible`. Ollama defaults to `http://localhost:11434`. |
+| `api_key_env` | no       | string | Environment variable containing the key. Defaults to `OPENROUTER_API_KEY` for `openrouter`.        |
 
 Duplicate `id` values, missing or empty `id` / `kind` / `model`
 fields, and any `kind` outside the allowed set all produce a
@@ -96,10 +96,11 @@ easy to locate.
 | `cycle_summary` | no       | Per-cycle plain-English summaries (Phase 2+).              |
 | `classifier`    | no       | Work-item classification (Phase 2+).                       |
 | `spec_checker`  | no       | The spec-anchor gate's model (v0.18.0).                    |
+| `order_judge`   | no       | The orders tracker's model (v0.19.0).                      |
 
 Every route is optional. An omitted role silently routes to `"noop"`
 and callers must check `hasProviderForRole()` before dispatching.
-Unknown role names (anything outside the four above) are a validation
+Unknown role names are a validation
 error, not a silent ignore — this catches typos early.
 
 Any role whose value is not a non-empty string, or whose value
@@ -124,33 +125,28 @@ kind. It talks to a local Ollama daemon over HTTP.
   check.
 - `api_key_env` is ignored for this kind (Ollama has no API key).
 
-### 3.2 `openrouter` — descriptor only (Phase 2 defers)
+### 3.2 `openrouter`
 
-`kind: openrouter` parses and validates successfully, but
-`getProviderForRole()` / `getProviderById()` **throws** when
-resolving it:
+The adapter sends chat completions to OpenRouter. Set the key in the
+environment variable named by `api_key_env`. The default is
+`OPENROUTER_API_KEY`.
 
-> Provider kind 'openrouter' not implemented in Phase 2 — see
-> src/reviewer.ts for inline dispatch
+### 3.3 `claude`
 
-The descriptor is accepted so operators can draft their eventual
-Phase 3 routing in-place without editor warnings. If you need
-OpenRouter routing today, it is available on the reviewer path
-only (select via `GENERALSTAFF_REVIEWER_PROVIDER=openrouter`).
+The registry accepts the descriptor. Resolving it to a provider raises
+an error. The reviewer can use Claude through its own configuration.
 
-### 3.3 `claude` — descriptor only (Phase 2 defers)
+### 3.4 `openai_compatible`
 
-Same story as `openrouter`. `kind: claude` parses, but the registry
-refuses to instantiate it. Use the reviewer path
-(`GENERALSTAFF_REVIEWER_PROVIDER=claude`) if you need Claude
-routing in Phase 2.
+The adapter sends requests to `<host>/chat/completions`. Set
+`api_key_env` for an authenticated endpoint. The orders tracker's judge
+needs JSON-mode support.
 
 ---
 
 ## 4. Role definitions
 
-Three roles are currently defined. Each is intentionally narrow — the
-registry is a routing table, not a general-purpose LLM client.
+Each route takes a provider ID.
 
 ### 4.1 `digest`
 
@@ -187,6 +183,12 @@ the gate calls OpenRouter inline, using `GENERALSTAFF_SPEC_GATE_MODEL`
 provider fails, the gate reports an error and does not quietly switch to
 another backend. The role has no effect while a project's `spec_gate` is
 `off`.
+
+### 4.5 `order_judge`
+
+The model that checks an order against later log entries. Use an
+`openai_compatible` or `openrouter` provider with JSON-mode support. See
+[Orders tracker](ORDERS-TRACKER.md).
 
 ---
 
@@ -275,11 +277,9 @@ Omission is not an error.
 
 ### 6.4 Can I mix provider kinds?
 
-Yes — the `providers` array takes any mix of supported kinds. But in
-Phase 2 only `ollama` instantiates successfully; `openrouter` and
-`claude` descriptors parse but throw on
-`getProviderForRole()` / `getProviderById()`. Mixing is planned for
-Phase 3.
+Yes. The registry can route to `ollama`, `openrouter` and
+`openai_compatible` providers. A `claude` descriptor is accepted for
+configuration and raises an error when resolved.
 
 ### 6.5 Where do errors go?
 
@@ -304,8 +304,7 @@ gitignored by default; commit or ignore it per your own preference.
 - `src/providers/registry.ts` — loader and validator.
 - `src/providers/types.ts` — TypeScript types for the provider
   layer.
-- `src/providers/ollama.ts` — the only fully-wired provider kind in
-  Phase 2.
+- `src/providers/ollama.ts` — the local Ollama adapter.
 - `CLAUDE.md` §"Reviewer provider configuration" — the parallel
   env-var-based path for the reviewer role.
 - `FUTURE-DIRECTIONS-2026-04-15.md` §2 — tier taxonomy and the

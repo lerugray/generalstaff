@@ -401,8 +401,8 @@ export async function stepProvider(
       "y",
     );
     if (isYes(skip)) {
-      // Pick the first kind for downstream display purposes.
-      const first = Array.from(registry.providers.values())[0];
+      const first = Array.from(registry.providers.values()).find((provider) => provider.kind !== "openai_compatible");
+      if (!first || first.kind === "openai_compatible") return { ok: true };
       const engineer = engineerSelectionForProvider(first.kind, first.model);
       return {
         ok: true,

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # GeneralStaff bot launcher — worktree-isolated autonomous cycle
 #
-# Usage: bash scripts/run_bot.sh [budget_minutes]
+# Usage: bash scripts/run_bot.sh [budget_minutes] [model] [effort]
 #
 # Creates a git worktree at .bot-worktree on branch bot/work,
 # runs claude -p inside it, cleans up on exit. The main working
@@ -11,6 +11,13 @@
 set -euo pipefail
 
 BUDGET_MINUTES="${1:-60}"
+DOOR_ARGS=()
+if [ -n "${2:-}" ]; then
+  DOOR_ARGS+=(--model "$2")
+fi
+if [ -n "${3:-}" ]; then
+  DOOR_ARGS+=(--effort "$3")
+fi
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 WORKTREE_DIR="$PROJECT_ROOT/.bot-worktree"
@@ -70,6 +77,14 @@ echo ""
 echo "Launching autonomous claude -p in worktree..."
 echo ""
 
+TASK_INSTRUCTIONS="Read state/generalstaff/tasks.json and pick the highest-priority
+unfinished task (status: 'pending', lowest priority number first;
+among same-priority tasks, lowest gs-NNN numeric suffix first)."
+if [ "${GENERALSTAFF_DOOR_CHECKED:-}" = "1" ] && [ -n "${GENERALSTAFF_PEEKED_TASK_ID:-}" ]; then
+  TASK_INSTRUCTIONS="Read state/generalstaff/tasks.json and work only on task ${GENERALSTAFF_PEEKED_TASK_ID}.
+If it is unavailable, stop."
+fi
+
 # Build the seed prompt in a shell var so the (possibly empty) repo-map
 # orientation can be prepended at the TOP without disturbing the static
 # prompt below — which carries the task, the rules (incl. hands_off), and
@@ -82,9 +97,7 @@ working tree is on master and may be in use by a human. Do NOT touch
 the main working tree — work only in this directory.
 
 ## Your task
-Read state/generalstaff/tasks.json and pick the highest-priority
-unfinished task (status: 'pending', lowest priority number first;
-among same-priority tasks, lowest gs-NNN numeric suffix first). Work
+${TASK_INSTRUCTIONS} Work
 on it and run tests (bun test && bun x tsc --noEmit) to verify your
 changes. Then finish the cycle per the 'Finishing the cycle' steps below.
 
@@ -139,7 +152,7 @@ if [ -n "$REPO_CTX" ]; then
   SEED_PROMPT="${REPO_CTX}"$'\n\n'"${SEED_PROMPT}"
 fi
 
-claude -p "$SEED_PROMPT" \
+claude -p "$SEED_PROMPT" ${DOOR_ARGS[@]+"${DOOR_ARGS[@]}"} \
   --allowedTools "Read,Write,Edit,Bash,Grep,Glob" \
   --dangerously-skip-permissions \
   --mcp-config '{"mcpServers":{}}' \
