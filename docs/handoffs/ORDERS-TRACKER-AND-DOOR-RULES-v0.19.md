@@ -1,7 +1,5 @@
 # v0.19.0: the orders tracker and door rules
 
-This codebase is yours to build carefully: GeneralStaff is an open-source dispatcher its users rely on so that what they ask for is what gets built.
-
 ## Why
 
 A maintainer running this kind of fleet found that, over two weeks, about one in eight of his explicit orders had been narrowed (done smaller than asked), stretched (an allowance for one thing applied to everything), rerouted (sent to a different model or worker than he named) or dropped (started, then silently stopped), and that nothing in the system told him. The worst case: he named which model must do one class of work, and the routing rules let cheaper models do it anyway for weeks.
