@@ -6,14 +6,16 @@ import { acquireLock } from "../co_seat/lock";
 import { parseOrdersConfig } from "./config";
 import { parseOrdersLog } from "./log";
 import {
-  alertOnChanges, applyOrderClock, buildOrdersBrief, judgeOrders, loadOrdersState,
+  alertOnChanges, applyOrderClock, buildOrdersBrief, changeClaim, judgeOrders, loadOrdersState,
   overrideOrder, saveOrdersState, scanOrders, writeOrdersReport,
 } from "./tracker";
 
 const USAGE = `Usage:
   generalstaff orders scan [--since-line N]
   generalstaff orders judge [--max N]
-  generalstaff orders report [--brief]
+  generalstaff orders report [--brief | --all-flags]
+  generalstaff orders claim ID --by WORKER [--job NAME]
+  generalstaff orders release ID --by WORKER [--job NAME]
   generalstaff orders close ID --by "evidence"
   generalstaff orders reopen ID
   generalstaff orders cycle`;
@@ -38,24 +40,28 @@ function integerOption(value: unknown, flag: string, min: number): number | unde
 
 function parseCommand(args: string[]) {
   const [command, ...rest] = args;
-  if (!["scan", "judge", "report", "close", "reopen", "cycle"].includes(command)) {
+  if (!["scan", "judge", "report", "close", "reopen", "claim", "release", "cycle"].includes(command)) {
     throw new Error(`Unknown orders command: ${command}`);
   }
-  const manual = command === "close" || command === "reopen";
+  const assignment = command === "claim" || command === "release";
+  const manual = assignment || command === "close" || command === "reopen";
   const { values, positionals } = parseArgs({
     args: rest, strict: true, allowPositionals: manual,
     options: {
       ...(command === "scan" ? { "since-line": { type: "string" as const } } : {}),
       ...(command === "judge" ? { max: { type: "string" as const } } : {}),
-      ...(command === "report" ? { brief: { type: "boolean" as const } } : {}),
-      ...(command === "close" ? { by: { type: "string" as const } } : {}),
+      ...(command === "report" ? { brief: { type: "boolean" as const }, "all-flags": { type: "boolean" as const } } : {}),
+      ...(assignment ? { job: { type: "string" as const } } : {}),
+      ...(assignment || command === "close" ? { by: { type: "string" as const } } : {}),
     },
   });
   if (manual && positionals.length !== 1) throw new Error(`${command} requires one order ID`);
-  const closedBy = typeof values.by === "string" ? values.by.trim() : undefined;
-  if (command === "close" && !closedBy) throw new Error("close requires --by evidence");
+  const by = typeof values.by === "string" ? values.by.trim() : undefined;
+  if (values.brief && values["all-flags"]) throw new Error("Choose --brief or --all-flags.");
+  if (assignment && !by) throw new Error(`${command} requires --by WORKER`);
+  if (command === "close" && !by) throw new Error("close requires --by evidence");
   return {
-    command, id: positionals[0], closedBy, brief: values.brief === true,
+    command, id: positionals[0], by, job: String(values.job ?? "main"), all: !!values["all-flags"], brief: values.brief === true,
     sinceLine: integerOption(values["since-line"], "--since-line", 1), max: integerOption(values.max, "--max", 0),
   };
 }
@@ -80,6 +86,11 @@ export async function runOrdersCli(args: string[], root: string): Promise<number
       console.log("Orders tracker is off.");
       return 0;
     }
+    if (options.all) {
+      const saved = await loadOrdersState(config.state_path);
+      console.log(buildOrdersBrief(saved, undefined, true));
+      return 0;
+    }
     const lock = acquireLock(`${config.state_path}.lock`, { tickMs: 60_000 });
     if (!lock.ok) throw new Error(`Orders state is busy (${lock.reason})`);
     const heartbeat = setInterval(() => {
@@ -95,8 +106,14 @@ export async function runOrdersCli(args: string[], root: string): Promise<number
         return saveOrdersState(config.state_path, state);
       };
       const now = Date.now();
+      if (options.command === "claim" || options.command === "release") {
+        const line = changeClaim(state, options.id, options.command, options.by!, options.job, now);
+        await save();
+        console.log(line);
+        return 0;
+      }
       if (options.command === "close" || options.command === "reopen") {
-        const order = overrideOrder(state, options.id, now, options.closedBy);
+        const order = overrideOrder(state, options.id, now, options.by);
         await save();
         console.log(`${order.id} ${order.status}`);
         return 0;

@@ -3,7 +3,7 @@ import { join } from "path";
 import { tmpdir } from "os";
 import { mkdirSync, rmSync, writeFileSync } from "fs";
 import { $ } from "bun";
-import { fetchCommitSubject } from "../src/git";
+import { candidateCheck, fetchCommitSubject } from "../src/git";
 import { setRootDir } from "../src/state";
 
 async function initRepo(path: string): Promise<void> {
@@ -164,6 +164,28 @@ describe("fetchCommitSubject", () => {
       expect(fetchCommitSubject(sessionInitSha, botCommitSha)).toBe(
         "gs-087: parseDigest test regression",
       );
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("candidate history", () => {
+  it("checks the pinned commit, even when a newer branch already has the result", async () => {
+    const repo = join(tmpdir(), "gs-candidate-" + Date.now());
+    try {
+      await initRepo(repo);
+      const base = await commitFile(repo, "base", "base", "base");
+      const check = candidateCheck(repo, "HEAD");
+      const result = await commitFile(repo, "update", "update", "update");
+      expect(check.candidate).toBe(base);
+      expect(check.includes(base)).toBe("included");
+      expect(check.includes(result)).toBe("absent");
+      expect(candidateCheck(repo, "HEAD").includes(result)).toBe("included");
+      expect(candidateCheck(repo, "no-such-ref").includes(base)).toBe("unknown");
+      expect(check.includes("0".repeat(40))).toBe("unknown");
+      expect(check.includes()).toBe("unknown");
+      expect(check.includes("HEAD")).toBe("unknown");
     } finally {
       rmSync(repo, { recursive: true, force: true });
     }

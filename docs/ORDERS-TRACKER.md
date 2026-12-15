@@ -20,7 +20,7 @@ Commit abc1234 adds export to the invoice screen. The live check verified all ex
 
 A header with the owner tag, `RULING`, or `OWNER-ASK` is a candidate. A tag that starts or ends with a letter or digit must match a whole word. So is a body line that names the owner before the word `verbatim` and a quote. `scan` gives each candidate an ID from its header and remembers the last entry it read. When that header leaves the log, the tracker resumes by date. `--since-line N` starts from line N, inclusive. Scanning overlapping records keeps one copy of each candidate.
 
-`judge` compares candidates with a bounded selection of later entries. The judge can classify a candidate as an order, idea, owner-held item or owner-changed item. Ideas, owner holds and owner changes leave the active list. An order marked DONE needs a later entry that supports the work as requested. A worker's completion claim needs a commit, live check or landed result. Any citation outside the supplied entries is cleared. A DONE verdict without a valid citation becomes STALLED.
+`judge` compares candidates with a bounded selection of later entries. The judge can classify a candidate as an order, idea, owner-held item or owner-changed item. Ideas, owner holds and owner changes leave the active list. An order marked DONE needs a later entry that supports the work as requested. A worker's completion claim needs a commit, live check or landed result. Any citation outside the supplied entries is cleared. A DONE verdict without a valid citation becomes STALLED. An uncited MOVING verdict leaves an order OPEN until the usual stall clock expires.
 
 The clock marks a judged order STALLED after 72 hours without recorded movement. A STALLED verdict within that window stays OPEN. If the judge fails and the tracker first saw the order at least 24 hours ago, the order surfaces as STALLED even without a verdict. Failed judgments are retried. Three consecutive failures stop paid calls for that run.
 
@@ -59,15 +59,37 @@ routes:
 ```text
 generalstaff orders scan [--since-line N]
 generalstaff orders judge [--max N]
-generalstaff orders report [--brief]
+generalstaff orders report [--brief | --all-flags]
+generalstaff orders claim ID --by WORKER [--job NAME]
+generalstaff orders release ID --by WORKER [--job NAME]
 generalstaff orders close ID --by "evidence"
 generalstaff orders reopen ID
 generalstaff orders cycle
 ```
 
-`report` writes `ORDERS-STATUS.md` at the GeneralStaff root. It lists breaches and stalled orders first, followed by moving, open and new orders and completions from the last seven days. `--brief` also prints at most 20 lines of counts and items needing attention. Close and reopen add manual actions to the order's history.
+`report` writes `ORDERS-STATUS.md` at the GeneralStaff root. It lists breaches and stalled orders first, followed by moving, open and new orders and completions from the last seven days. `--brief` also prints at most 20 lines of counts and items needing attention. When the brief runs out of space, its last line gives the omitted count. `report --all-flags` reads every breach and stall from the saved state. It skips the judge, log scan and clock update and leaves the report file alone. Its line numbers refer to the log at the last judgment. Close and reopen add manual actions to the order's history.
 
 `cycle` scans, judges and writes the report in one run. When the list of breaches or stalled orders changes, or an order in that list changes status, it appends one entry to the log addressed to the configured owner.
+
+## Claim work
+
+Run `generalstaff orders claim ID --by editor --job copy` before editing. Replace ID with the order ID from the report. Another worker can claim `--job tests` under the same order. Omitting `--job` selects the job named `main`. Workers must agree on job names and share the same state file and lock.
+
+Only start work if the claim succeeds. Even the same worker gets an error on a second claim. A claim records responsibility in the report and order history. The person named by the judge stays in the Owner column. A claim never advances the stall clock. Closing an order or classifying it as something other than an order clears its claims.
+
+If a worker stops, confirm the job has stopped before running `generalstaff orders release ID --by editor --job copy`. The recorded worker name must match. These names coordinate trusted workers. Anyone with write access to the state can release a claim. The command leaves the worker process alone.
+
+## Check a candidate
+
+`generalstaff branches --candidate v2.0` compares each pending dispatch's saved commit with the local tag v2.0 in its project. Use HEAD for the current checkout. This works even when the orders tracker is off. Without the option, `branches` keeps its original output.
+
+| Result | Meaning |
+| --- | --- |
+| included | The candidate is the saved commit or descends from it. |
+| absent | The available full history excludes that exact commit. Check for a squash or cherry-pick. |
+| unknown | Check the project path, commit and local history. A shallow checkout can lack proof of ancestry. |
+
+The check uses local Git history and leaves pending reviews open. A revert can remove a change even when the original commit appears in history. Test the behavior in the build you plan to ship.
 
 ## Limits
 

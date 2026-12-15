@@ -179,6 +179,18 @@ describe("orders judging and clocks", () => {
     expect(order.status).toBe("STALLED");
   });
 
+  test("uncited movement stays open and ages from the last real step", async () => {
+    const state = setup();
+    const order = state.orders[0];
+    for (const line of [0, 999]) {
+      await judgeOrders(state, log, config, ".", judgeWith(async () => verdict("MOVING", line)));
+      expect(order.status).toBe("OPEN");
+      expect(order.movementAt).toBe(order.at);
+    }
+    applyOrderClock(state, NOW + 72 * HOUR, 72);
+    expect(order.status).toBe("STALLED");
+  });
+
   test("the MOVING clock follows the evidence date, even if the judge cites the same entry repeatedly", async () => {
     const state = setup();
     const order = state.orders[0];
@@ -287,6 +299,8 @@ describe("orders judging and clocks", () => {
     stalled.forEach((order) => { order.status = "STALLED"; });
     const brief = buildOrdersBrief(state).split("\n");
     expect(brief).toHaveLength(20);
+    expect(brief.at(-1)).toContain("5 more. Run generalstaff orders report --all-flags");
+    expect(buildOrdersBrief(state, undefined, true).split("\n")).toHaveLength(24);
     expect(brief[0]).toContain("BREACH 1 · STALLED 22");
     expect(brief[1]).toStartWith("BREACH");
     expect(brief[2]).toStartWith("STALLED");
@@ -333,6 +347,35 @@ describe("orders command and provider", () => {
     expect(readFileSync(join(root, "ORDERS-STATUS.md"), "utf8")).toContain("Checked the export.");
     expect(cli("reopen", entry.id)).toMatchObject({ code: 0, stdout: `${entry.id} OPEN\n` });
     expect(cli("scan", "--since-line", "0").code).toBe(2);
+  }, 30_000);
+
+  test("workers claim distinct jobs without advancing the clock or overwriting one another", () => {
+    const state = setup();
+    const order = state.orders[0];
+    order.status = "STALLED";
+    const path = join(root, "orders.json");
+    writeFileSync(join(root, "projects.yaml"), "orders:\n  log_path: inbox.md\n  state_path: orders.json\n");
+    writeFileSync(path, JSON.stringify(state));
+    const read = () => JSON.parse(readFileSync(path, "utf8")).orders[0];
+    expect(cli("claim", order.id, "--by", "one").code).toBe(0);
+    const claimed = readFileSync(path, "utf8");
+    expect(cli("claim", order.id, "--by", "one").code).toBe(1);
+    expect(cli("claim", order.id, "--by", "two").stderr).toContain("already claimed by one");
+    expect(cli("release", order.id, "--by", "two").code).toBe(1);
+    expect(readFileSync(path, "utf8")).toBe(claimed);
+    expect(cli("claim", order.id, "--by", "two", "--job", "docs").code).toBe(0);
+    expect(read().claims).toHaveLength(2);
+    expect(read().movementAt).toBe(order.movementAt);
+    const saved = readFileSync(path, "utf8");
+    expect(cli("report", "--all-flags").stdout).toContain("main (one), docs (two)");
+    expect(cli("report", "--all-flags", "--brief").code).toBe(2);
+    expect(existsSync(join(root, "ORDERS-STATUS.md"))).toBe(false);
+    expect(readFileSync(path, "utf8")).toBe(saved);
+    expect(cli("release", order.id, "--by", "one").code).toBe(0);
+    expect(read().claims).toEqual([{ by: "two", job: "docs" }]);
+    expect(cli("close", order.id, "--by", "Tested").code).toBe(0);
+    expect(read().claims).toBeUndefined();
+    expect(cli("claim", order.id, "--by", "one").code).toBe(1);
   }, 30_000);
 
   test("cycle honors the real shell guard, still reports and alerts once per attention change", () => {

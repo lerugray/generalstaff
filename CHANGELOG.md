@@ -7,6 +7,22 @@ The format is loosely based on [Keep a Changelog](https://keepachangelog.com/en/
 in practice, entries prioritize
 *why-it-shipped* over taxonomical neatness.
 
+## v0.20.0 (2026-12-15)
+
+### Check what made it into a build
+
+Run `generalstaff branches --candidate HEAD` to see whether your current checkout includes each pending dispatch. You can also use a release tag or commit. The command leaves review decisions alone.
+
+Automatic merges now pin the source and proposed merge commits. If either changes during verification, GeneralStaff stops and asks you to check the new commit.
+
+### Coordinate workers on an order
+
+- Use `orders claim ID --by WORKER` before starting a job. A second claim for that job fails. Use `--job NAME` to split an order into independent jobs.
+- Claiming work leaves the progress clock alone. A MOVING verdict needs a citation to a later record.
+- A short report now tells you how many alerts it omitted. Use `orders report --all-flags` to read all saved alerts without calling the judge or rewriting the report.
+
+The spec gate also includes [#8](https://github.com/lerugray/GeneralStaff/pull/8), which checks what a task asks the worker to do.
+
 ## v0.19.1 — 2026-11-28
 
 - Timeouts and STOP now wait until every process the engineer started is actually dead before reporting the cycle finished. Before, the wait ended the moment the kill signal was sent, so on a busy Linux machine a process that ignored the polite stop could still be alive for a split second after the cycle reported it gone (seen once in CI on Ubuntu, reproduced 4 times in 30 under load). On Linux the wait now reads /proc and treats a finished-but-unreaped process as dead; other platforms keep waiting for the group to empty.

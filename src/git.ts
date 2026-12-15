@@ -64,3 +64,25 @@ export function fetchCommitSubject(
   }
   return "";
 }
+
+/** Pin a local candidate once per project. The result describes ancestry only.
+ * A shallow checkout cannot prove that a missing ancestor is absent upstream. */
+export function candidateCheck(cwd: string, ref: string) {
+  const git = (...args: string[]) => spawnSync("git", args, {
+    cwd, encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "pipe"],
+    env: { ...process.env, GIT_NO_LAZY_FETCH: "1", GIT_NO_REPLACE_OBJECTS: "1" },
+  });
+  const tip = git("rev-parse", "--verify", "--end-of-options", ref + "^{commit}");
+  const candidate = tip.status === 0 ? tip.stdout.trim() : undefined;
+  return {
+    candidate,
+    includes(sha?: string): "included" | "absent" | "unknown" {
+      if (!candidate || !sha || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(sha)) return "unknown";
+      const check = git("merge-base", "--is-ancestor", sha, candidate);
+      if (check.status === 0) return "included";
+      if (check.status !== 1) return "unknown";
+      const shallow = git("rev-parse", "--is-shallow-repository");
+      return shallow.status === 0 && shallow.stdout.trim() === "false" ? "absent" : "unknown";
+    },
+  };
+}

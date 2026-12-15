@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 
+import { candidateCheck } from "./git";
 import { parseArgs } from "util";
 import { createInterface } from "readline";
 import { existsSync, readdirSync, readFileSync } from "fs";
@@ -164,7 +165,7 @@ Usage:
   generalstaff forks                                      List pending autonomous-mode decisions awaiting your review
   generalstaff forks resolve <id> "<decided>" [--owner-words "<quoted>"] [--kind ruling|seat_option]
                                                           Record a decision; a ruling needs the owner's quoted words
-  generalstaff branches                                   List auto-dispatched branches awaiting review+merge
+  generalstaff branches [--candidate REF]                 List pending reviews and optionally check commit inclusion
 
   generalstaff status [--json] [--watch[=N]] [--sessions[=N]] [--summary] [--backlog] [--totals] [--fleet] [--auto-merge-failed]
                                                           Show fleet state
@@ -373,7 +374,7 @@ Usage:
     Example: generalstaff co-seat go --id=main --days=7
     Example: generalstaff co-seat status --id=main
 
-  generalstaff orders <scan|judge|report|close|reopen|cycle>  Track owner orders
+  generalstaff orders <scan|judge|report|claim|release|close|reopen|cycle>  Track owner orders
     Run generalstaff orders --help for command options.
 
   generalstaff spec check --project=<id> --task=<id> [--json] [--override "<reason>"]
@@ -4990,6 +4991,12 @@ switch (command) {
 
   // gs-332 (v0.8.0): list auto-dispatched branches awaiting review+merge.
   case "branches": {
+    if (args.length !== 1 && (args.length !== 3 || args[1] !== "--candidate" || !args[2]?.trim())) {
+      console.error("Usage: generalstaff branches [--candidate REF]");
+      process.exit(2);
+    }
+    const target = args[2];
+    const checks = new Map<string, ReturnType<typeof candidateCheck>>();
     const yaml = await loadProjectsYaml();
     const ledgerPath = join(
       getStateDir(yaml.dispatcher),
@@ -5010,6 +5017,13 @@ switch (command) {
           ` (${d.status}${d.live ? ", LIVE" : ""}) — ${d.title}`,
       );
       console.log(`    first seen ${d.first_seen}`);
+      if (target) {
+        const project = yaml.projects.find((p) => p.id === d.project);
+        if (project && !checks.has(d.project)) checks.set(d.project, candidateCheck(project.path, target));
+        const check = checks.get(d.project);
+        const result = check?.includes(d.sha) ?? "unknown";
+        console.log(`    ${target} (${check?.candidate?.slice(0, 12) ?? "unresolved"}) — ${result}`);
+      }
     }
     break;
   }

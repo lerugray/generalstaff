@@ -2221,6 +2221,26 @@ describe("flushSessionEndMerges (gs-254)", () => {
     }
   }, 20_000);
 
+  for (const changed of ["source", "candidate"]) {
+    it(`mergeVerified refuses a changed ${changed} even if verification exits zero`, async () => {
+      const { repo, project } = await makeRepo(true);
+      try {
+        await addBotWorkCommit(repo, "b.txt", "bot", "bot");
+        await commitOnHead(repo, "other.txt", "parallel");
+        const before = await sha(repo);
+        project.verification_command = changed === "source"
+          ? `git update-ref refs/heads/${project.branch} ${before}`
+          : 'git commit --allow-empty -m "changed candidate"';
+        const result = await mergeVerified(project, project.branch, "check", "changed-" + changed);
+        expect(result).toMatchObject({ ok: false, kind: "head_moved" });
+        expect(await sha(repo)).toBe(before);
+        expect(existsSync(join(repo, ".bot-worktree"))).toBe(false);
+      } finally {
+        rmSync(repo, { recursive: true, force: true });
+      }
+    }, 20_000);
+  }
+
   for (const failure of ["verification_failed", "conflict", "head_moved"] as const) {
     it(`mergeVerified refuses ${failure} without landing bot work`, async () => {
       const { repo, project } = await makeRepo(true);

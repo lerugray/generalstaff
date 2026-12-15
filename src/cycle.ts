@@ -327,14 +327,16 @@ export async function mergeVerified(
       return { ok: false, kind: "error", reason: `a merge is already in progress in ${project.path}` };
     }
     const headBefore = (await $`git -C ${project.path} rev-parse HEAD`.quiet().text()).trim();
-    const descendant = await $`git -C ${project.path} merge-base --is-ancestor ${headBefore} ${branch}`.quiet().nothrow();
+    const resolveSource = async () => (await $`git -C ${project.path} rev-parse --verify --end-of-options ${branch + "^{commit}"}`.quiet().text()).trim();
+    const source = await resolveSource();
+    const descendant = await $`git -C ${project.path} merge-base --is-ancestor ${headBefore} ${source}`.quiet().nothrow();
     if (descendant.exitCode > 1) {
       return { ok: false, kind: "error", reason: descendant.stderr.toString().trim() || "could not check merge ancestry" };
     }
     let mode: "descendant" | "state_only" | "verified" =
       descendant.exitCode === 0 ? "descendant" : "verified";
     if (mode === "verified" && realpathSync(project.path) === realpathSync(getRootDir())) {
-      const base = (await $`git -C ${project.path} merge-base ${headBefore} ${branch}`.quiet().text()).trim();
+      const base = (await $`git -C ${project.path} merge-base ${headBefore} ${source}`.quiet().text()).trim();
       // Preserve unusual filenames and both endpoints of renames, so moving
       // application code into state/ cannot hide a non-state deletion.
       const paths = (await $`git -C ${project.path} diff --no-renames --name-only -z ${base} ${headBefore}`.quiet().text())
@@ -344,17 +346,21 @@ export async function mergeVerified(
 
     try {
       await $`git -C ${project.path} worktree add --detach ${wt} ${headBefore}`.quiet();
-      const merge = await $`git -C ${wt} merge --no-ff ${branch} -m ${msg}`.quiet().nothrow();
+      const merge = await $`git -C ${wt} merge --no-ff ${source} -m ${msg}`.quiet().nothrow();
       if (merge.exitCode !== 0) {
         return { ok: false, kind: "conflict", reason: merge.stderr.toString().trim() || merge.stdout.toString().trim() };
       }
+      const sha = (await $`git -C ${wt} rev-parse HEAD`.quiet().text()).trim();
       if (mode === "verified") {
         const verification = await runVerification(project, checkId, config, dryRun, wt);
         if (verification.outcome === "failed") {
           return { ok: false, kind: "verification_failed", reason: `merged tree failed verification; log: ${verification.logPath}` };
         }
       }
-      const sha = (await $`git -C ${wt} rev-parse HEAD`.quiet().text()).trim();
+      if (await resolveSource() !== source ||
+          (await $`git -C ${wt} rev-parse HEAD`.quiet().text()).trim() !== sha) {
+        return { ok: false, kind: "head_moved", reason: "The source or merge commit changed during verification. Check the new commit and retry." };
+      }
       const landed = await $`git -C ${project.path} merge --ff-only ${sha}`.quiet().nothrow();
       if (landed.exitCode !== 0) {
         const headNow = (await $`git -C ${project.path} rev-parse HEAD`.quiet().text()).trim();

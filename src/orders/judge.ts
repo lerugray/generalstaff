@@ -15,7 +15,7 @@ Return one JSON object with kind, status, evidence_line, owner, and note.
 Set kind to ORDER for an explicit instruction, IDEA for a suggestion, HELD_BY_OWNER for work the owner put on hold, or CHANGED_BY_OWNER for an order the owner superseded.
 Set status to DONE, MOVING, STALLED, or BREACH. For non-ORDER kinds, status is ignored.
 DONE requires a later record showing that the work was carried out as the owner asked, including any required model or worker. A worker's claim of completion counts only when it cites a commit, a live check, or a landed result that supports the claim.
-MOVING requires a concrete later step toward completing the order. STALLED means the record has no concrete progress to show. BREACH means the work was narrowed, stretched, rerouted, or stopped without a record informing the owner of that departure.
+MOVING requires a cited later record showing a concrete step toward completing the order. Claiming a job or repeating an assignment does not count as progress. STALLED means the record has no concrete progress to show. BREACH means the work was narrowed, stretched, rerouted, or stopped without a record informing the owner of that departure.
 Set evidence_line to the number of the supplied [L<number>] header that supports the verdict, or 0 when none supports it. Set owner to the person or worker responsible for the work, or an empty string when unknown. Set note to one plain sentence describing what the record shows. Return only the JSON object.`;
 
 export async function loadOrderJudge(root: string): Promise<{ model: string; judge: OrderJudge }> {

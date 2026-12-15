@@ -14,7 +14,7 @@ export type OrderStatus = VerdictStatus | "NEW" | "OPEN" | "NOT-AN-ORDER";
 
 interface OrderHistory {
   at: number;
-  action: "judged" | "judge_failed" | "clock" | "closed" | "reopened";
+  action: "judged" | "judge_failed" | "clock" | "closed" | "reopened" | "claimed" | "released";
   status: OrderStatus;
   note: string;
   evidence_line?: number;
@@ -32,6 +32,7 @@ export interface Order {
   movementAt: number;
   status: OrderStatus;
   owner: string;
+  claims?: { job: string; by: string }[];
   note: string;
   evidence_line: number;
   evidence_id?: string;
@@ -150,6 +151,9 @@ function applyVerdict(order: Order, verdict: Verdict, evidence: LogEntry | undef
   } else if (verdict.status === "DONE" && !evidence) {
     order.status = "STALLED";
     order.note = "The judge reported completion without citing a later record it was shown.";
+  } else if (verdict.status === "MOVING" && !evidence) {
+    order.status = "OPEN";
+    order.note = "No later record supports the reported progress.";
   } else if (verdict.status === "STALLED" && now - order.movementAt < stallHours * HOUR) {
     order.status = "OPEN";
   } else {
@@ -159,6 +163,7 @@ function applyVerdict(order: Order, verdict: Verdict, evidence: LogEntry | undef
     order.movementAt = Math.max(order.movementAt, Math.min(evidence.at, now));
   }
   if (order.status === "DONE") order.doneAt = now;
+  if (order.status === "DONE" || order.status === "NOT-AN-ORDER") delete order.claims;
   order.history.push({
     at: now, action: "judged", status: order.status, note: order.note,
     kind: verdict.kind, evidence_line: order.evidence_line, evidence_id: order.evidence_id,
@@ -268,6 +273,37 @@ export async function judgeOrders(
   return summary;
 }
 
+// Claims coordinate workers sharing one state file. They never count as progress.
+export function changeClaim(
+  state: OrdersState, id: string, action: "claim" | "release", by: string, job: string, now: number,
+): string {
+  const order = state.orders.find((item) => item.id === id);
+  if (!order) throw new Error(`Unknown order: ${id}`);
+  if (order.status === "DONE" || order.status === "NOT-AN-ORDER") {
+    throw new Error(`Order ${id} is closed. Reopen it before assigning work.`);
+  }
+  by = by.trim();
+  job = job.trim();
+  if (!by || !job || /[\x00-\x1f\x7f]/.test(by + job)) {
+    throw new Error("Use a single line for the worker and job names.");
+  }
+  const claims = order.claims ?? [];
+  const held = claims.find((c) => c.job === job);
+  let note: string;
+  if (action === "claim") {
+    if (held) throw new Error(`${id} / ${job} is already claimed by ${held.by}. Check that work before starting another copy.`);
+    order.claims = [...claims, { by, job }];
+    note = `${by} claimed ${job}.`;
+  } else {
+    if (!held) throw new Error(`No worker has claimed ${id} / ${job}.`);
+    if (held.by !== by) throw new Error(`${id} / ${job} belongs to ${held.by}. Check the worker name.`);
+    order.claims = claims.filter((c) => c !== held);
+    note = `${by} released ${job}.`;
+  }
+  order.history.push({ at: now, action: action === "claim" ? "claimed" : "released", status: order.status, note });
+  return `${id} ${note}`;
+}
+
 export function overrideOrder(state: OrdersState, id: string, now: number, closedBy?: string): Order {
   const order = state.orders.find((item) => item.id === id);
   if (!order) throw new Error(`Unknown order: ${id}`);
@@ -276,6 +312,7 @@ export function overrideOrder(state: OrdersState, id: string, now: number, close
   order.movementAt = now;
   if (closedBy !== undefined) {
     order.status = "DONE";
+    delete order.claims;
     order.note = closedBy;
     order.doneAt = now;
   } else {
@@ -316,7 +353,9 @@ function mdCell(text: string): string {
 function recordShown(order: Order, lines?: ReadonlyMap<string, number>): string {
   const line = lines && order.evidence_id ? lines.get(order.evidence_id) : order.evidence_line;
   const note = order.note || (order.lastError ? "The judge has failed." : "Awaiting judgment.");
-  return line ? `${note} [L${line}]` : note;
+  const record = line ? `${note} [L${line}]` : note;
+  if (!order.claims?.length) return record;
+  return record + " Claimed: " + order.claims.map((c) => `${c.job} (${c.by})`).join(", ");
 }
 
 export function buildOrdersReport(state: OrdersState, now: number, lines?: ReadonlyMap<string, number>): string {
@@ -335,13 +374,17 @@ export function buildOrdersReport(state: OrdersState, now: number, lines?: Reado
   ].join("\n");
 }
 
-export function buildOrdersBrief(state: OrdersState, lines?: ReadonlyMap<string, number>): string {
+export function buildOrdersBrief(state: OrdersState, lines?: ReadonlyMap<string, number>, all = false): string {
   const counts = REPORT_STATUSES.map((status) => `${status} ${state.orders.filter((order) => order.status === status).length}`);
   const attention = ["BREACH", "STALLED"].flatMap((status) => state.orders.filter((order) => order.status === status));
+  const limit = !all && attention.length > 19 ? 18 : attention.length;
   return [
     `Orders — ${counts.join(" · ")}`,
-    ...attention.slice(0, 19).map((order) =>
+    ...attention.slice(0, limit).map((order) =>
       `${order.status} ${order.id} — ${order.title} — ${recordShown(order, lines)}`.replace(/\s+/g, " ")),
+    ...(limit < attention.length
+      ? [`${attention.length - limit} more. Run generalstaff orders report --all-flags to see all saved alerts.`]
+      : []),
   ].join("\n");
 }
 
