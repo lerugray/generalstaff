@@ -6,9 +6,23 @@ import { minimalChildEnv, runGitRaw } from "../src/verify_only/git";
 import { installTestCli } from "./helpers/test_cli";
 
 let scratch: string | undefined;
-afterEach(() => {
-  if (scratch) rmSync(scratch, { recursive: true, force: true });
+afterEach(async () => {
+  const dir = scratch;
   scratch = undefined;
+  if (!dir) return;
+  // The PID checks stay immediate. Windows can briefly lock the fixture
+  // directory even after both processes have exited.
+  for (let attempt = 0; ; attempt++) {
+    try {
+      rmSync(dir, { recursive: true, force: true });
+      return;
+    } catch (error) {
+      if (process.platform !== "win32" || (error as NodeJS.ErrnoException).code !== "EBUSY" || attempt >= 5) {
+        throw error;
+      }
+      await Bun.sleep(25 * (2 ** attempt));
+    }
+  }
 });
 
 /** Isolate the live-group registry and the process.kill spy in a subprocess. */
@@ -107,7 +121,7 @@ setInterval(() => {}, 1000);
         const result = await work;
         expect(stop === "abort" ? result.aborted : result.timedOut).toBe(true);
         expect(result.spawnError).toBeUndefined();
-        // No polling after return: callers can remove the working tree immediately.
+        // No polling after return. Both processes must already be gone.
         for (const pid of pids) {
           let alive = false;
           try { process.kill(pid, 0); alive = true; } catch { /* reaped */ }
