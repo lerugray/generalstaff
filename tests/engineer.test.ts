@@ -12,6 +12,7 @@ import {
   getActiveEngineerChildren,
   settleOwnedUnixProcessGroup,
   isOwnedUnixProcessGroupTracked,
+  holdStopSignals,
 } from "../src/active_engineer";
 import { startStopFileWatcher } from "../src/stop_watcher";
 import { setRootDir, readCycleFile } from "../src/state";
@@ -878,7 +879,8 @@ describe("engineer module", () => {
       return Number.isFinite(n) && n > 0 ? n : 0;
     }
 
-    async function signalProbe(signal: "SIGINT" | "SIGTERM" | "SIGHUP"): Promise<void> {
+    /** `spawnDelayMs` stretches the instant between spawn() starting the engineer and returning to GS. */
+    async function signalProbe(signal: "SIGINT" | "SIGTERM" | "SIGHUP", spawnDelayMs = 0): Promise<void> {
       const dir = mkdtempSync(join(tmpdir(), `gs-sig-${signal.toLowerCase()}-`));
       const pidFile = join(dir, "engineer.pid");
       const script = join(dir, "dispatcher.ts");
@@ -896,8 +898,15 @@ describe("engineer module", () => {
           `const result = await runEngineer(${JSON.stringify(project)}, "cycle-signal");\n` +
           `console.log("ENGINEER_DONE " + JSON.stringify(result.exitCode));\n`,
       );
+      const preload = join(dir, "slow-spawn.cjs");
+      writeFileSync(
+        preload,
+        `const cp = require("child_process");\nconst spawn = cp.spawn;\n` +
+          `cp.spawn = function (...args) {\n  const child = spawn.apply(this, args);\n` +
+          `  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${spawnDelayMs});\n  return child;\n};\n`,
+      );
       const unrelated = spawn("sleep", ["60"], { stdio: "ignore" });
-      const dispatcher = spawn(process.execPath, [script], {
+      const dispatcher = spawn(process.execPath, [...(spawnDelayMs > 0 ? ["--preload", preload] : []), script], {
         cwd: dir,
         stdio: ["ignore", "pipe", "pipe"],
       });
@@ -950,6 +959,27 @@ describe("engineer module", () => {
       if (process.platform === "win32") return;
       await signalProbe("SIGHUP");
     }, 30_000);
+
+    // Seen on a slow Linux runner 2026-12-23: the signal landed after the engineer had started and
+    // before GS held a listener, so the dispatcher died by default and the engineer lived on.
+    for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+      it(`${signal} that lands while the engineer is being spawned still terminates it`, async () => {
+        if (process.platform === "win32") return;
+        await signalProbe(signal, 400);
+      }, 30_000);
+    }
+
+    it("holdStopSignals listens before the spawn and lets go when the spawn throws", () => {
+      const events = ["SIGINT", "SIGTERM", "SIGHUP", "exit"] as const;
+      const before = events.map((e) => process.listenerCount(e));
+      expect(() =>
+        holdStopSignals(() => {
+          expect(events.map((e) => process.listenerCount(e))).toEqual(before.map((n) => n + 1));
+          throw new Error("spawn failed");
+        }),
+      ).toThrow("spawn failed");
+      expect(events.map((e) => process.listenerCount(e))).toEqual(before);
+    });
 
     it("installs signal/exit listeners only while an engineer is tracked and restores them after", async () => {
       const events = ["SIGINT", "SIGTERM", "SIGHUP", "exit"] as const;

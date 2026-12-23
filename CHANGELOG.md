@@ -7,6 +7,10 @@ The format is loosely based on [Keep a Changelog](https://keepachangelog.com/en/
 in practice, entries prioritize
 *why-it-shipped* over taxonomical neatness.
 
+## v0.20.1 (2026-12-23)
+
+- Stopping GeneralStaff at the exact moment it starts an engineer no longer leaves that engineer running. The stop signals (Ctrl-C, `kill`, a closed terminal) were only caught once the engineer was up, so a signal in that split second ended GeneralStaff alone. They are now caught before the engineer starts. A slow Linux test machine found it; three new tests hold the moment open and send each signal into it.
+
 ## v0.20.0 (2026-12-15)
 
 ### Check what made it into a build

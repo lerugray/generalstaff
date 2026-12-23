@@ -365,8 +365,8 @@ export async function waitForOwnedUnixProcessGroup(
 //
 // `detached: true` puts the engineer tree in its own session, so a
 // terminal Ctrl-C or a `kill <dispatcher-pid>` no longer reaches it. While
-// at least one engineer or owned group is tracked we hold one listener per
-// signal; on the first signal we TERM every owned group, wait (bounded)
+// at least one engineer or owned group is tracked, and from just before each
+// engineer is spawned (holdStopSignals), we hold one listener per signal; on the first signal we TERM every owned group, wait (bounded)
 // for the groups to be observed gone, remove our listeners and re-raise
 // the same signal so conventional termination semantics apply. A second
 // signal during that wait force-kills immediately. Listeners are removed
@@ -413,8 +413,30 @@ function finishSignal(signal: NodeJS.Signals): void {
   }
 }
 
+/** Spawns that have started but whose child is not tracked yet (holdStopSignals). */
+let spawnsInFlight = 0;
+
 function nothingTracked(): boolean {
   return activeChildren.size === 0 && ownedGroups.size === 0;
+}
+
+/**
+ * Run `spawnAndTrack`, which must start a child AND track it before it
+ * returns, with the lifecycle hooks already installed. Without this a signal
+ * that lands between `spawn` returning and the child being tracked meets the
+ * default disposition: the dispatcher dies at once and the detached engineer
+ * outlives it. With the listener in place the runtime queues the signal and
+ * delivers it after this synchronous section, when the child is known.
+ */
+export function holdStopSignals<T>(spawnAndTrack: () => T): T {
+  spawnsInFlight++;
+  syncProcessHooks();
+  try {
+    return spawnAndTrack();
+  } finally {
+    spawnsInFlight--;
+    syncProcessHooks();
+  }
 }
 
 function onSignal(signal: NodeJS.Signals): void {
@@ -466,7 +488,7 @@ function removeProcessHooks(): void {
 
 function syncProcessHooks(): void {
   if (signalInFlight !== null) return; // finishSignal removes the hooks itself
-  if (nothingTracked()) removeProcessHooks();
+  if (nothingTracked() && spawnsInFlight === 0) removeProcessHooks();
   else installProcessHooks();
 }
 

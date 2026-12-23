@@ -12,6 +12,7 @@ import {
   clearActiveEngineerChild,
   killChildTree,
   markOwnedUnixProcessGroup,
+  holdStopSignals,
   settleOwnedUnixProcessGroup,
   waitForOwnedUnixProcessGroup,
 } from "./active_engineer";
@@ -373,16 +374,21 @@ export async function runEngineer(
     // recorded so killChildTree never negative-signals arbitrary callers.
     // Windows keeps the existing taskkill /T /F path (detached not used).
     const isolateUnixGroup = process.platform !== "win32";
-    const child = spawn("bash", ["-c", command], {
-      cwd: project.path,
-      stdio: ["ignore", "pipe", "pipe"],
-      env: { ...process.env, ...rootEnv, ...creativeEnv, ...disciplineEnv, ...peekedTaskEnv, ...doorEnv },
-      detached: isolateUnixGroup,
+    // Spawn and tracking happen with the signal listeners already in place, so
+    // a stop signal cannot slip in between and orphan the detached engineer.
+    const child = holdStopSignals(() => {
+      const spawned = spawn("bash", ["-c", command], {
+        cwd: project.path,
+        stdio: ["ignore", "pipe", "pipe"],
+        env: { ...process.env, ...rootEnv, ...creativeEnv, ...disciplineEnv, ...peekedTaskEnv, ...doorEnv },
+        detached: isolateUnixGroup,
+      });
+      if (isolateUnixGroup) {
+        markOwnedUnixProcessGroup(spawned);
+      }
+      setActiveEngineerChild(spawned);
+      return spawned;
     });
-    if (isolateUnixGroup) {
-      markOwnedUnixProcessGroup(child);
-    }
-    setActiveEngineerChild(child);
 
     child.stdout?.on("data", (chunk: Buffer) => {
       stdoutRedactor.push(chunk);
