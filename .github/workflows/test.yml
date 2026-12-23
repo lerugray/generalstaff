@@ -40,6 +40,21 @@ jobs:
           GENERALSTAFF_TEST_CLOCK_SKEW_DAYS: "400"
         run: bun test --timeout 30000 tests/co_seat/cli.test.ts tests/co_seat/config.test.ts tests/co_seat/control.test.ts tests/co_seat/ctl.test.ts tests/co_seat/events.test.ts tests/co_seat/guards.test.ts tests/co_seat/meter.test.ts
       - run: bun run typecheck
+      # The Mac half of the installer smoke runs here, so one Mac machine is enough for both checks.
+      - name: Run install.sh in a temp HOME (Mac)
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          TMP_HOME="$(mktemp -d)"
+          export HOME="$TMP_HOME"
+          # setup-bun already put bun on PATH; don't re-install it.
+          GENERALSTAFF_DIR="${TMP_HOME}/GeneralStaff" \
+          GENERALSTAFF_NO_BUN_INSTALL=1 \
+          GENERALSTAFF_UPDATE_PATH=yes \
+            bash "${GITHUB_WORKSPACE}/install.sh"
+          export PATH="${HOME}/.local/bin:${PATH}"
+          generalstaff --version
+          generalstaff --help >/dev/null
 
   # install.sh smoke (unix only). Windows has install.ps1 but this job
   # only covers the shell installer; the matrix above still runs the
@@ -48,7 +63,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-15-intel]
+        os: [ubuntu-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
