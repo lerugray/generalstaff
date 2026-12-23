@@ -10,6 +10,7 @@ in practice, entries prioritize
 ## v0.20.1 (2026-12-23)
 
 - Stopping GeneralStaff at the exact moment it starts an engineer no longer leaves that engineer running. The stop signals (Ctrl-C, `kill`, a closed terminal) were only caught once the engineer was up, so a signal in that split second ended GeneralStaff alone. They are now caught before the engineer starts. A slow Linux test machine found it; three new tests hold the moment open and send each signal into it.
+- The PowerShell launcher tests allow for a slow first start of PowerShell on a fresh Windows machine.
 
 ## v0.20.0 (2026-12-15)
 

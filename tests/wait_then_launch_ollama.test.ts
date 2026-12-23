@@ -5,10 +5,7 @@
 // green for any future cross-platform CI without losing the coverage
 // on Ray's actual target environment.
 
-import { describe, expect, it, beforeEach, afterEach, setDefaultTimeout } from "bun:test";
-
-// Allow the child deadline (up to 30s) plus process cleanup and assertions.
-setDefaultTimeout(35_000);
+import { describe, expect, it, beforeEach, afterEach } from "bun:test";
 import { spawn } from "child_process";
 import { mkdirSync, rmSync, writeFileSync, utimesSync, readFileSync, existsSync } from "fs";
 import { join } from "path";
@@ -17,12 +14,18 @@ const IS_WIN = process.platform === "win32";
 const SCRIPT = join(import.meta.dir, "..", "scripts", "wait_then_launch_ollama.ps1");
 const FIXTURE_DIR = join(import.meta.dir, "fixtures", "wait_then_launch_ollama");
 
+// The first PowerShell start on a fresh Windows runner can take longer than 20 s
+// before the script's first line runs (CI 51425309342: no output, no diagnostic
+// log; the next start took 1.3 s). These are ceilings, not waits.
+const CHILD_TIMEOUT_MS = 120_000;
+const TEST_TIMEOUT_MS = CHILD_TIMEOUT_MS + 5_000;
+
 function setMtimeSecondsAgo(path: string, secondsAgo: number) {
   const t = (Date.now() - secondsAgo * 1000) / 1000;
   utimesSync(path, t, t);
 }
 
-async function runScript(args: string[], timeoutMs = 20000) {
+async function runScript(args: string[], timeoutMs = CHILD_TIMEOUT_MS) {
   // Keep PowerShell noninteractive with stdin closed, and drain both output
   // streams while it runs. The synchronous pipe harness timed out on Windows
   // on the two successful launch paths (CI 36685540993).
@@ -93,7 +96,7 @@ describe("wait_then_launch_ollama.ps1", () => {
     expect(diagContent).toContain("dry-run");
     // Should never have polled past the first iteration.
     expect(diagContent).toContain("polling: newest=session_test.log");
-  });
+  }, TEST_TIMEOUT_MS);
 
   it.skipIf(!IS_WIN)("fires immediately when the logs directory is empty", async () => {
     const diag = join(FIXTURE_DIR, "diag.log");
@@ -109,7 +112,7 @@ describe("wait_then_launch_ollama.ps1", () => {
     expect(result.status).toBe(0);
     const diagContent = readFileSync(diag, "utf8");
     expect(diagContent).toContain("launch condition met: no session logs found");
-  });
+  }, TEST_TIMEOUT_MS);
 
   it.skipIf(!IS_WIN)("times out and exits 1 when the log is never idle", async () => {
     const logPath = join(FIXTURE_DIR, "logs", "session_busy.log");
@@ -125,12 +128,12 @@ describe("wait_then_launch_ollama.ps1", () => {
       "-PollSeconds", "1",
       "-DryRun",
       "-DiagLog", diag,
-    ], 30000);
+    ]);
 
     expect(result.status).toBe(1);
     const diagContent = readFileSync(diag, "utf8");
     expect(diagContent).toContain("giving up after 0 min");
-  });
+  }, TEST_TIMEOUT_MS);
 
   it.skipIf(!IS_WIN)("exits 2 when ProjectRoot does not exist", async () => {
     const badRoot = join(FIXTURE_DIR, "does_not_exist");
@@ -143,5 +146,5 @@ describe("wait_then_launch_ollama.ps1", () => {
     ]);
     expect(result.status).toBe(2);
     expect(result.stdout).toContain("project root not found");
-  });
+  }, TEST_TIMEOUT_MS);
 });
